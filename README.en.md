@@ -1,4 +1,4 @@
-<img width="256" height="256" alt="Cursor Trail" src="https://raw.githubusercontent.com/zxckurayami/CursorTrail/main/assets/cursortrail-logo-ios.png" />
+<img width="256" height="256" alt="Cursor Trail" src="assets/cursortrail-logo.svg" />
 
 # Cursor Trail
 
