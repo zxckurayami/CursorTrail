@@ -12,6 +12,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'icon.ico') -Destination $output -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'settings.json') -Destination $output -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md') -Destination $output -Force
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'README.en.md') -Destination $output -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'PERFORMANCE.md') -Destination $output -Force
     if ($Installer) {
         & (Join-Path $projectRoot 'installer/build_installer.ps1') -Version '2.0.0' -AppDirectory $output

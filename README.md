@@ -1,8 +1,12 @@
-<img width="180" height="180" alt="Cursor Trail" src="assets/cursortrail-logo.svg">
+<img width="256" height="256" alt="Cursor Trail" src="assets/cursortrail-logo.svg" />
 
 # Cursor Trail
 
-Версия **2.0.0** — нативное Windows-приложение на Rust с настраиваемым следом курсора и настоящим Acrylic-размытием окна настроек.
+**Актуальная версия: 2.0.0**
+
+[English](README.en.md)
+
+Cursor Trail — нативное Windows-приложение на Rust с настраиваемым следом курсора и настоящим Acrylic-размытием окна настроек.
 
 След рисуется через **Direct2D → DXGI → DirectComposition**. GPU выполняет отрисовку и композицию прозрачного оверлея; копирования полноэкранного bitmap через CPU нет. При исчезновении следа отправка кадров прекращается. Интерфейс настроек написан на egui/eframe, без браузера и Python во время работы.
 
