@@ -124,6 +124,22 @@ pub fn set_window_icons(raw: isize) {
     }
 }
 
+pub(crate) fn apply_popup_backdrop(raw: isize, dark: bool) -> Result<String> {
+    let result = apply_backdrop(raw, dark);
+    unsafe {
+        // A full-client popup has no visible title bar. Prevent DWM from drawing
+        // its separate caption tint over the top of the Acrylic material.
+        let no_caption = 0xfffffffeu32;
+        let _ = DwmSetWindowAttribute(
+            HWND(raw as *mut c_void),
+            DWMWA_CAPTION_COLOR,
+            (&no_caption as *const u32).cast(),
+            4,
+        );
+    }
+    result
+}
+
 /// Applies real compositor blur to the settings HWND. No screenshots or desktop polling.
 pub fn apply_backdrop(raw: isize, dark: bool) -> Result<String> {
     let hwnd = HWND(raw as *mut c_void);
@@ -445,6 +461,10 @@ unsafe fn tray_menu(hwnd: HWND) {
 unsafe extern "system" fn tray_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            crate::tray_popup::ACTION_MESSAGE => {
+                tray_action(wp.0);
+                return LRESULT(0);
+            }
             OPEN_MESSAGE => {
                 request_open();
                 return LRESULT(0);
@@ -469,6 +489,7 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 return LRESULT(0);
             }
             WM_DESTROY => {
+                crate::tray_popup::dismiss();
                 notification(hwnd, NIM_DELETE);
                 PostQuitMessage(0);
                 return LRESULT(0);

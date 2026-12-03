@@ -18,13 +18,35 @@ use windows::{
 };
 
 struct Popup {
+    owner: HWND,
+    foreground: HWND,
     labels: [String; 3],
     checked: bool,
     dark: bool,
     scale: f32,
-    hover: i32,
+    selected: i32,
+    pressed: i32,
+    keyboard_hook: HHOOK,
+    mouse_hook: HHOOK,
+    held_keys: [bool; 256],
+    window_owned: bool,
     closing: bool,
 }
+impl Drop for Popup {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.keyboard_hook.0.is_null() {
+                let _ = UnhookWindowsHookEx(self.keyboard_hook);
+            }
+            if !self.mouse_hook.0.is_null() {
+                let _ = UnhookWindowsHookEx(self.mouse_hook);
+            }
+            let _ = BufferedPaintUnInit();
+        }
+    }
+}
+pub(crate) const ACTION_MESSAGE: u32 = WM_APP + 12;
+const MENU_KEY: u32 = WM_APP + 13;
 thread_local! {static POPUP:Cell<isize>=const {Cell::new(0)};}
 fn px(value: i32, scale: f32) -> i32 {
     (value as f32 * scale).round() as i32
@@ -33,16 +55,32 @@ fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF(r as u32 | ((g as u32) << 8) | ((b as u32) << 16))
 }
 
+fn composite_glyph(background: COLORREF, text: COLORREF, alpha: u8, coverage: u8) -> RGBQUAD {
+    let coverage = u32::from(coverage);
+    let alpha = u32::from(alpha);
+    let blend = |shift: u32| {
+        let base = (((background.0 >> shift) & 255) * alpha + 127) / 255;
+        ((base * (255 - coverage) + ((text.0 >> shift) & 255) * coverage + 127) / 255) as u8
+    };
+    RGBQUAD {
+        rgbRed: blend(0),
+        rgbGreen: blend(8),
+        rgbBlue: blend(16),
+        rgbReserved: (alpha + ((255 - alpha) * coverage + 127) / 255) as u8,
+    }
+}
+
 unsafe fn paint(hwnd: HWND, target: HDC, bounds: RECT, row: Option<usize>, focused: bool) {
     unsafe {
         let data = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Popup);
-        let selected = row.is_some_and(|i| data.hover == i as i32 || focused);
+        let selected = row.is_some_and(|i| data.selected == i as i32);
+        let focused = focused || selected;
         let (background, alpha, text) = if data.dark {
             (
                 if selected {
-                    rgb(39, 61, 71)
+                    rgb(46, 72, 84)
                 } else {
-                    rgb(15, 16, 18)
+                    rgb(25, 26, 30)
                 },
                 if selected { 215u8 } else { 155 },
                 rgb(241, 242, 244),
@@ -50,9 +88,9 @@ unsafe fn paint(hwnd: HWND, target: HDC, bounds: RECT, row: Option<usize>, focus
         } else {
             (
                 if selected {
-                    rgb(175, 199, 212)
+                    rgb(198, 226, 240)
                 } else {
-                    rgb(154, 155, 157)
+                    rgb(245, 247, 250)
                 },
                 if selected { 225u8 } else { 160 },
                 rgb(28, 33, 40),
@@ -63,11 +101,7 @@ unsafe fn paint(hwnd: HWND, target: HDC, bounds: RECT, row: Option<usize>, focus
         if buffer == 0 {
             return;
         }
-        let brush = CreateSolidBrush(if row.is_some() {
-            rgb(0, 0, 0)
-        } else {
-            background
-        });
+        let brush = CreateSolidBrush(rgb(0, 0, 0));
         FillRect(dc, &bounds, brush);
         let _ = DeleteObject(brush.into());
         if let Some(row) = row {
@@ -149,29 +183,17 @@ unsafe fn paint(hwnd: HWND, target: HDC, bounds: RECT, row: Option<usize>, focus
             );
             SelectObject(dc, previous);
             let _ = DeleteObject(icon_font.into());
-            let mut bits = std::ptr::null_mut();
-            let mut stride = 0;
-            if GetBufferedPaintBits(buffer, &mut bits, &mut stride).is_ok() && !bits.is_null() {
-                for y in 0..bounds.bottom - bounds.top {
-                    for x in 0..bounds.right - bounds.left {
-                        let pixel = &mut *bits.offset((y * stride + x) as isize);
-                        let coverage = pixel.rgbRed.max(pixel.rgbGreen).max(pixel.rgbBlue) as u32;
-                        let blend = |shift: u32| {
-                            ((((background.0 >> shift) & 255) * (255 - coverage)
-                                + ((text.0 >> shift) & 255) * coverage
-                                + 127)
-                                / 255) as u8
-                        };
-                        pixel.rgbRed = blend(0);
-                        pixel.rgbGreen = blend(8);
-                        pixel.rgbBlue = blend(16);
-                        pixel.rgbReserved =
-                            (alpha as u32 + ((255 - alpha as u32) * coverage + 127) / 255) as u8;
-                    }
+        }
+        let mut bits = std::ptr::null_mut();
+        let mut stride = 0;
+        if GetBufferedPaintBits(buffer, &mut bits, &mut stride).is_ok() && !bits.is_null() {
+            for y in 0..bounds.bottom - bounds.top {
+                for x in 0..bounds.right - bounds.left {
+                    let pixel = &mut *bits.offset((y * stride + x) as isize);
+                    let coverage = pixel.rgbRed.max(pixel.rgbGreen).max(pixel.rgbBlue);
+                    *pixel = composite_glyph(background, text, alpha, coverage);
                 }
             }
-        } else {
-            let _ = BufferedPaintSetAlpha(buffer, Some(&bounds), alpha);
         }
         if focused {
             let rect = RECT {
@@ -192,6 +214,154 @@ unsafe fn paint(hwnd: HWND, target: HDC, bounds: RECT, row: Option<usize>, focus
         let _ = EndBufferedPaint(buffer, true);
     }
 }
+unsafe fn select_row(hwnd: HWND, row: i32) {
+    unsafe {
+        let data = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Popup);
+        if data.selected == row {
+            return;
+        }
+        data.selected = row;
+        for id in 100..103 {
+            if let Ok(child) = GetDlgItem(Some(hwnd), id) {
+                let _ = InvalidateRect(Some(child), None, false);
+            }
+        }
+    }
+}
+
+unsafe fn menu_key(hwnd: HWND, key: u16, shift: bool) {
+    unsafe {
+        let data = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Popup);
+        let current = data.selected;
+        if key == VK_ESCAPE.0 {
+            close(hwnd);
+        } else if key == VK_RETURN.0 || key == VK_SPACE.0 {
+            let _ = PostMessageW(
+                Some(hwnd),
+                WM_COMMAND,
+                WPARAM((100 + current) as usize),
+                LPARAM(0),
+            );
+        } else if [VK_UP.0, VK_DOWN.0, VK_TAB.0, VK_HOME.0, VK_END.0].contains(&key) {
+            let next = if key == VK_HOME.0 {
+                0
+            } else if key == VK_END.0 {
+                2
+            } else if key == VK_UP.0 || (key == VK_TAB.0 && shift) {
+                (current + 2) % 3
+            } else {
+                (current + 1) % 3
+            };
+            select_row(hwnd, next);
+        }
+    }
+}
+
+unsafe fn route_key(hwnd: HWND, key: usize, up: bool, modified: bool, shift: bool) -> bool {
+    unsafe {
+        let pointer = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Popup;
+        if pointer.is_null() || (*pointer).closing || key >= 256 {
+            return false;
+        }
+        let same_foreground = GetForegroundWindow() == (*pointer).foreground;
+        let action = [VK_ESCAPE.0, VK_RETURN.0, VK_SPACE.0].contains(&(key as u16));
+        if up && (*pointer).held_keys[key] {
+            (*pointer).held_keys[key] = false;
+            // Activate on release so the Shell receives neither half of the key press.
+            if action && same_foreground && !modified {
+                let _ = PostMessageW(Some(hwnd), MENU_KEY, WPARAM(key), LPARAM(0));
+            } else if !same_foreground || modified {
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            return true;
+        }
+        if !same_foreground || modified {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        } else if !up {
+            let navigation =
+                [VK_UP.0, VK_DOWN.0, VK_TAB.0, VK_HOME.0, VK_END.0].contains(&(key as u16));
+            if action || navigation {
+                (*pointer).held_keys[key] = true;
+                if navigation {
+                    let _ = PostMessageW(
+                        Some(hwnd),
+                        MENU_KEY,
+                        WPARAM(key),
+                        LPARAM(isize::from(shift)),
+                    );
+                }
+                return true;
+            }
+            if ![VK_SHIFT.0, VK_LSHIFT.0, VK_RSHIFT.0].contains(&(key as u16)) {
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        false
+    }
+}
+
+unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        if code == HC_ACTION as i32 {
+            let hwnd = POPUP.with(|current| HWND(current.get() as *mut _));
+            let event = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+            let up = wp.0 as u32 == WM_KEYUP || wp.0 as u32 == WM_SYSKEYUP;
+            let modified = event.flags.contains(LLKHF_ALTDOWN)
+                || GetAsyncKeyState(VK_CONTROL.0 as i32) < 0
+                || GetAsyncKeyState(VK_MENU.0 as i32) < 0
+                || GetAsyncKeyState(VK_LWIN.0 as i32) < 0
+                || GetAsyncKeyState(VK_RWIN.0 as i32) < 0;
+            if route_key(
+                hwnd,
+                event.vkCode as usize,
+                up,
+                modified,
+                GetAsyncKeyState(VK_SHIFT.0 as i32) < 0,
+            ) {
+                return LRESULT(1);
+            }
+        }
+        CallNextHookEx(None, code, wp, lp)
+    }
+}
+
+unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        // The common high-rate mouse-move path does no window queries or rendering.
+        if code == HC_ACTION as i32
+            && [
+                WM_LBUTTONDOWN,
+                WM_RBUTTONDOWN,
+                WM_MBUTTONDOWN,
+                WM_XBUTTONDOWN,
+                WM_MOUSEWHEEL,
+                WM_MOUSEHWHEEL,
+            ]
+            .contains(&(wp.0 as u32))
+        {
+            let hwnd = POPUP.with(|current| HWND(current.get() as *mut _));
+            let event = &*(lp.0 as *const MSLLHOOKSTRUCT);
+            dismiss_outside(hwnd, event.pt);
+        }
+        // An outside click still reaches its original application or notification icon.
+        CallNextHookEx(None, code, wp, lp)
+    }
+}
+
+unsafe fn dismiss_outside(hwnd: HWND, point: POINT) {
+    unsafe {
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_ok()
+            && (point.x < rect.left
+                || point.x >= rect.right
+                || point.y < rect.top
+                || point.y >= rect.bottom)
+        {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 unsafe extern "system" fn button_proc(
     hwnd: HWND,
     msg: u32,
@@ -203,18 +373,8 @@ unsafe extern "system" fn button_proc(
     unsafe {
         let parent = GetParent(hwnd).unwrap_or_default();
         if msg == WM_MOUSEMOVE {
-            let data = &mut *(GetWindowLongPtrW(parent, GWLP_USERDATA) as *mut Popup);
             let row = GetDlgCtrlID(hwnd) - 100;
-            if data.hover != row {
-                data.hover = row;
-                let _ = InvalidateRect(Some(parent), None, false);
-                for id in 100..103 {
-                    if let Ok(child) = GetDlgItem(Some(parent), id) {
-                        let _ = InvalidateRect(Some(child), None, false);
-                    }
-                }
-                let _ = SetFocus(Some(hwnd));
-            }
+            select_row(parent, row);
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
@@ -224,41 +384,38 @@ unsafe extern "system" fn button_proc(
             let _ = TrackMouseEvent(&mut track);
         }
         if msg == WM_MOUSELEAVE {
-            (*(GetWindowLongPtrW(parent, GWLP_USERDATA) as *mut Popup)).hover = -1;
+            let data = &mut *(GetWindowLongPtrW(parent, GWLP_USERDATA) as *mut Popup);
+            data.pressed = -1;
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
-        if msg == WM_KEYDOWN {
-            let key = wp.0 as u16;
-            if key == VK_ESCAPE.0 {
-                close(parent);
-                return LRESULT(0);
-            }
-            if key == VK_RETURN.0 {
+        if msg == WM_MOUSEACTIVATE {
+            return LRESULT(MA_NOACTIVATE as isize);
+        }
+        if msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK {
+            let row = GetDlgCtrlID(hwnd) - 100;
+            (*(GetWindowLongPtrW(parent, GWLP_USERDATA) as *mut Popup)).pressed = row;
+            select_row(parent, row);
+            // DefWindowProc for a native button calls SetFocus on mouse-down.
+            return LRESULT(0);
+        }
+        if msg == WM_LBUTTONUP {
+            let data = &mut *(GetWindowLongPtrW(parent, GWLP_USERDATA) as *mut Popup);
+            let row = GetDlgCtrlID(hwnd) - 100;
+            let activate = data.pressed == row;
+            data.pressed = -1;
+            if activate {
                 let _ = PostMessageW(
                     Some(parent),
                     WM_COMMAND,
-                    WPARAM(GetDlgCtrlID(hwnd) as usize),
+                    WPARAM((100 + row) as usize),
                     LPARAM(hwnd.0 as isize),
                 );
-                return LRESULT(0);
             }
-            if [VK_UP.0, VK_DOWN.0, VK_TAB.0, VK_HOME.0, VK_END.0].contains(&key) {
-                let current = GetDlgCtrlID(hwnd) - 100;
-                let next = if key == VK_HOME.0 {
-                    0
-                } else if key == VK_END.0 {
-                    2
-                } else if key == VK_UP.0 || (key == VK_TAB.0 && GetKeyState(VK_SHIFT.0 as i32) < 0)
-                {
-                    (current + 2) % 3
-                } else {
-                    (current + 1) % 3
-                };
-                if let Ok(child) = GetDlgItem(Some(parent), 100 + next) {
-                    let _ = SetFocus(Some(child));
-                }
-                return LRESULT(0);
-            }
+            return LRESULT(0);
+        }
+        if msg == WM_KEYDOWN {
+            menu_key(parent, wp.0 as u16, GetAsyncKeyState(VK_SHIFT.0 as i32) < 0);
+            return LRESULT(0);
         }
         if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
             let _ = InvalidateRect(Some(hwnd), None, false);
@@ -287,18 +444,16 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         let pointer = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Popup;
         if !pointer.is_null() {
             match msg {
-                WM_NCHITTEST => {
-                    let result = DefWindowProcW(hwnd, msg, wp, lp);
-                    return if (10..=17).contains(&result.0) {
-                        LRESULT(HTCLIENT as isize)
-                    } else {
-                        result
-                    };
+                WM_NCCALCSIZE | WM_NCPAINT => return LRESULT(0),
+                WM_NCACTIVATE => return DefWindowProcW(hwnd, msg, wp, LPARAM(-1)),
+                WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+                WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
+                MENU_KEY => {
+                    menu_key(hwnd, wp.0 as u16, lp.0 != 0);
+                    return LRESULT(0);
                 }
-                WM_SETFOCUS => {
-                    if let Ok(child) = GetDlgItem(Some(hwnd), 100) {
-                        let _ = SetFocus(Some(child));
-                    }
+                WM_KEYDOWN => {
+                    menu_key(hwnd, wp.0 as u16, GetAsyncKeyState(VK_SHIFT.0 as i32) < 0);
                     return LRESULT(0);
                 }
                 WM_ERASEBKGND => return LRESULT(1),
@@ -325,8 +480,18 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 WM_COMMAND => {
                     let action = wp.0 & 0xffff;
                     if (100..103).contains(&action) && wp.0 >> 16 == BN_CLICKED as usize {
+                        let owner = (*pointer).owner;
                         close(hwnd);
-                        crate::platform::tray_action(action);
+                        let _ =
+                            PostMessageW(Some(owner), ACTION_MESSAGE, WPARAM(action), LPARAM(0));
+                    }
+                    return LRESULT(0);
+                }
+                WM_TIMER => {
+                    if GetForegroundWindow() != (*pointer).foreground
+                        || !IsWindow(Some((*pointer).owner)).as_bool()
+                    {
+                        close(hwnd);
                     }
                     return LRESULT(0);
                 }
@@ -345,8 +510,9 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         }
                     });
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                    drop(Box::from_raw(pointer));
-                    let _ = BufferedPaintUnInit();
+                    if (*pointer).window_owned {
+                        drop(Box::from_raw(pointer));
+                    }
                 }
                 _ => {}
             }
@@ -355,9 +521,18 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
     }
 }
 
-pub fn show(_owner: HWND, labels: [String; 3], checked: bool, dark: bool) -> Result<()> {
+pub(crate) fn dismiss() {
+    POPUP.with(|current| unsafe { close(HWND(current.get() as *mut _)) });
+}
+
+pub fn show(owner: HWND, labels: [String; 3], checked: bool, dark: bool) -> Result<()> {
+    let mut pos = POINT::default();
+    unsafe { GetCursorPos(&mut pos)? };
+    show_at(owner, labels, checked, dark, pos)
+}
+
+fn show_at(owner: HWND, labels: [String; 3], checked: bool, dark: bool, pos: POINT) -> Result<()> {
     unsafe {
-        let _ = BufferedPaintInit();
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let class = w!("CursorTrail.Tray.Popup");
         RegisterClassW(&WNDCLASSW {
@@ -367,24 +542,25 @@ pub fn show(_owner: HWND, labels: [String; 3], checked: bool, dark: bool) -> Res
             lpszClassName: class,
             ..Default::default()
         });
-        POPUP.with(|current| {
-            let existing = HWND(current.get() as *mut _);
-            if IsWindow(Some(existing)).as_bool() {
-                close(existing);
-            }
-        });
-        let mut pos = POINT::default();
-        GetCursorPos(&mut pos)?;
-        let data = Box::into_raw(Box::new(Popup {
+        dismiss();
+        BufferedPaintInit()?;
+        let mut data = Box::new(Popup {
+            owner,
+            foreground: GetForegroundWindow(),
             labels,
             checked,
             dark,
             scale: 1.0,
-            hover: -1,
+            selected: 0,
+            pressed: -1,
+            keyboard_hook: HHOOK::default(),
+            mouse_hook: HHOOK::default(),
+            held_keys: [false; 256],
+            window_owned: false,
             closing: false,
-        }));
+        });
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
             w!("Cursor Trail menu"),
             WS_POPUP | WS_CLIPCHILDREN,
@@ -395,54 +571,72 @@ pub fn show(_owner: HWND, labels: [String; 3], checked: bool, dark: bool) -> Res
             None,
             None,
             Some(instance),
-            Some(data.cast()),
+            Some((&mut *data as *mut Popup).cast()),
         )?;
+        data.window_owned = true;
+        let data = Box::into_raw(data);
         POPUP.with(|current| current.set(hwnd.0 as isize));
-        (*data).scale = GetDpiForWindow(hwnd) as f32 / 96.0;
-        let scale = (*data).scale;
-        let width = px(256, scale);
-        let height = px(136, scale);
-        let monitor = MonitorFromPoint(pos, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let _ = GetMonitorInfoW(monitor, &mut info);
-        let x = (pos.x - width).clamp(info.rcWork.left, info.rcWork.right - width);
-        let y = (pos.y - height).clamp(info.rcWork.top, info.rcWork.bottom - height);
-        let _ = crate::platform::apply_backdrop(hwnd.0 as isize, dark);
-        SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            x,
-            y,
-            width,
-            height,
-            SWP_NOACTIVATE,
-        )?;
-        for (row, y) in [8, 44, 92].into_iter().enumerate() {
-            let label: Vec<u16> = (*data).labels[row].encode_utf16().chain(Some(0)).collect();
-            let child = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("BUTTON"),
-                PCWSTR(label.as_ptr()),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
-                px(8, scale),
-                px(y, scale),
-                width - px(16, scale),
-                px(36, scale),
-                Some(hwnd),
-                Some(HMENU((100 + row) as *mut _)),
-                Some(instance),
-                None,
+        let configure = (|| -> Result<()> {
+            (*data).scale = GetDpiForWindow(hwnd) as f32 / 96.0;
+            let scale = (*data).scale;
+            let width = px(256, scale);
+            let height = px(136, scale);
+            let monitor = MonitorFromPoint(pos, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let _ = GetMonitorInfoW(monitor, &mut info);
+            let x = (pos.x - width).clamp(info.rcWork.left, info.rcWork.right - width);
+            let y = (pos.y - height).clamp(info.rcWork.top, info.rcWork.bottom - height);
+            let _ = crate::platform::apply_popup_backdrop(hwnd.0 as isize, dark);
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE,
             )?;
-            let _ = SetWindowSubclass(child, Some(button_proc), 1, 0);
+            for (row, y) in [8, 44, 92].into_iter().enumerate() {
+                let label: Vec<u16> = (*data).labels[row].encode_utf16().chain(Some(0)).collect();
+                let child = CreateWindowExW(
+                    WINDOW_EX_STYLE::default(),
+                    w!("BUTTON"),
+                    PCWSTR(label.as_ptr()),
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+                    px(8, scale),
+                    px(y, scale),
+                    width - px(16, scale),
+                    px(36, scale),
+                    Some(hwnd),
+                    Some(HMENU((100 + row) as *mut _)),
+                    Some(instance),
+                    None,
+                )?;
+                let _ = SetWindowSubclass(child, Some(button_proc), 1, 0);
+            }
+            // The Shell overflow must keep foreground focus. Hooks exist only while this
+            // nonactivating menu is open; callbacks just forward menu keys or dismiss it.
+            (*data).keyboard_hook =
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), Some(instance), 0)?;
+            (*data).mouse_hook =
+                SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(instance), 0)?;
+            if SetTimer(Some(hwnd), 1, 50, None) == 0 {
+                return Err(windows::core::Error::from_win32().into());
+            }
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            Ok(())
+        })();
+        if configure.is_err() {
+            close(hwnd);
         }
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
-        if let Ok(child) = GetDlgItem(Some(hwnd), 100) {
-            let _ = SetFocus(Some(child));
-        }
+        configure?;
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tray_popup_tests.rs"]
+mod tests;

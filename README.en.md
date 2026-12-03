@@ -43,7 +43,7 @@ The installer is built as `dist/CursorTrail-Installer-2.0.0-x64.exe`; the portab
 
 Settings, the tray menu, installer and uninstaller use system Desktop Acrylic through DWM on Windows 11 build 22621 or newer. A `SetWindowCompositionAttribute` compatibility path is provided for Windows 10. The material blurs content **behind the window**. DWM clips both the material and contents to native rounded window corners, without a rectangular background showing through. The trail overlay remains transparent, lets clicks pass through and stays clear of settings.
 
-The tray menu follows the application theme and language. Arrow keys and Tab move focus, Enter and Space activate the selected action, and Escape or an outside click closes the menu. Menu items use native Windows buttons; the autostart label reports its current state.
+The tray menu follows the application theme and language and opens without taking focus from the Windows hidden-icons panel. Arrow keys and Tab move the selection, Enter and Space activate the selected action, and Escape or an outside click closes the menu. Menu items use native Windows buttons; the autostart label reports its current state.
 
 Windows may disable Acrylic when transparency effects are off, in power-saving mode or under graphics restrictions. A readable background remains available. Version 2.0 was checked on Windows 11 build 26200; Windows 10 and physical multi-monitor configurations still require testing on the corresponding hardware.
 
