@@ -53,8 +53,8 @@ namespace CursorTrailInstaller
         {
             var header = new HeaderPanel
             {
-                Location = new Point(1, 43),
-                Size = new Size(ClientSize.Width - 2, 132),
+                Location = new Point(24, 64),
+                Size = new Size(ClientSize.Width - 48, 128),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             Controls.Add(header);
@@ -62,14 +62,13 @@ namespace CursorTrailInstaller
             var logo = new LogoView
             {
                 Image = UiKit.LoadLogoImage(),
-                Location = new Point(38, 24),
-                Size = new Size(72, 72),
-                Glow = false
+                Location = new Point(20, 24),
+                Size = new Size(72, 72)
             };
             header.Controls.Add(logo);
 
-            header.Controls.Add(UiKit.MakeLabel("Удаление Cursor Trail", 22F, FontStyle.Bold, UiKit.Text, new Point(138, 34), new Size(430, 34)));
-            header.Controls.Add(UiKit.MakeLabel("Удалим ярлыки, файлы приложения и запись установки Windows.", 10F, FontStyle.Regular, UiKit.MutedText, new Point(141, 76), new Size(500, 24)));
+            header.Controls.Add(UiKit.MakeLabel("Удаление Cursor Trail", 22F, FontStyle.Bold, UiKit.Text, new Point(116, 28), new Size(510, 40)));
+            header.Controls.Add(UiKit.MakeLabel("Удаление файлов приложения и ярлыков", 10F, FontStyle.Regular, UiKit.MutedText, new Point(118, 76), new Size(500, 24)));
 
             Controls.Add(UiKit.MakeLabel("Папка приложения", 9.5F, FontStyle.Bold, UiKit.MutedText, new Point(44, 210), new Size(180, 22)));
 
@@ -87,7 +86,7 @@ namespace CursorTrailInstaller
             progressBar = new ProgressView
             {
                 Location = new Point(44, 322),
-                Size = new Size(632, 16)
+                Size = new Size(632, 8)
             };
             Controls.Add(progressBar);
 

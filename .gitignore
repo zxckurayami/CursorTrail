@@ -11,12 +11,11 @@ venv/
 env/
 
 # Build output
+target/
+artifacts/
 build/
 dist/
 *.log
-
-# PyInstaller runtime noise
-*.manifest
 
 # Editor and OS files
 .idea/

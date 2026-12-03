@@ -1,12 +1,14 @@
 param(
-    [string]$Version = "1.2"
+    [string]$Version = "2.0.0",
+    [string]$AppDirectory = ""
 )
 
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $distDir = Join-Path $repoRoot "dist"
-$appDir = Join-Path $distDir "Cursor Trail"
+$appDir = Join-Path $distDir "native/Cursor Trail"
+if ($AppDirectory) { $appDir = [System.IO.Path]::GetFullPath($AppDirectory) }
 $buildDir = Join-Path $repoRoot "build"
 $workDir = Join-Path $buildDir "installer-work"
 $assetDir = Join-Path $workDir "assets"
@@ -16,15 +18,16 @@ $setupPath = Join-Path $distDir "CursorTrail-Installer-$Version-x64.exe"
 $legacySetupPath = Join-Path $distDir "CursorTrail-Setup-$Version-x64.exe"
 $uninstallerPath = Join-Path $payloadAppDir "CursorTrailUninstall.exe"
 $iconPath = Join-Path $repoRoot "icon.ico"
+$manifestPath = Join-Path $repoRoot "app.manifest"
 $setupIconPath = Join-Path $assetDir "CursorTrailSetup.ico"
 $logoPath = Join-Path $assetDir "CursorTrailLogo.png"
-$assetSource = Join-Path $PSScriptRoot "make_installer_assets.py"
+$sourceLogo = Join-Path $repoRoot "assets/cursortrail-logo-ios-256.png"
 $uiSource = Join-Path $PSScriptRoot "InstallerUi.cs"
 $setupSource = Join-Path $PSScriptRoot "CursorTrailSetup.cs"
 $uninstallSource = Join-Path $PSScriptRoot "CursorTrailUninstall.cs"
 
 if (-not (Test-Path -LiteralPath (Join-Path $appDir "Cursor Trail.exe"))) {
-    throw "Build the application first: python -m PyInstaller `"Cursor Trail.spec`""
+    throw "Build the Rust application first: powershell -File scripts/build.ps1"
 }
 
 $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -48,21 +51,8 @@ if (Test-Path -LiteralPath $workDir) {
 New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
 New-Item -ItemType Directory -Force -Path $payloadAppDir | Out-Null
 
-$python = Get-Command python -ErrorAction SilentlyContinue
-if ($python) {
-    & $python.Source $assetSource $iconPath $logoPath $setupIconPath
-}
-else {
-    $py = Get-Command py -ErrorAction SilentlyContinue
-    if (-not $py) {
-        throw "Python was not found. It is required to prepare installer icon assets."
-    }
-    & $py.Source -3 $assetSource $iconPath $logoPath $setupIconPath
-}
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to prepare installer icon assets."
-}
+Copy-Item -LiteralPath $sourceLogo -Destination $logoPath -Force
+Copy-Item -LiteralPath $iconPath -Destination $setupIconPath -Force
 
 Copy-Item -Path (Join-Path $appDir "*") -Destination $payloadAppDir -Recurse -Force
 Copy-Item -LiteralPath $setupIconPath -Destination (Join-Path $payloadAppDir "icon.ico") -Force
@@ -74,7 +64,7 @@ $commonRefs = @(
     "/reference:System.IO.Compression.FileSystem.dll"
 )
 
-& $csc /nologo /target:winexe /optimize+ /codepage:65001 /win32icon:$setupIconPath /out:$uninstallerPath "/resource:$logoPath,CursorTrail.Logo.png" $commonRefs $uiSource $uninstallSource
+& $csc /nologo /target:winexe /optimize+ /codepage:65001 /win32icon:$setupIconPath /win32manifest:$manifestPath /out:$uninstallerPath "/resource:$logoPath,CursorTrail.Logo.png" "/resource:$iconPath,CursorTrail.Icon.ico" $commonRefs $uiSource $uninstallSource
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to compile CursorTrailUninstall.exe."
 }
@@ -95,7 +85,7 @@ if (Test-Path -LiteralPath $legacySetupPath) {
     Remove-Item -LiteralPath $legacySetupPath -Force
 }
 
-& $csc /nologo /target:winexe /optimize+ /codepage:65001 /win32icon:$setupIconPath /out:$setupPath "/resource:$payloadZip,CursorTrail.Payload.zip" "/resource:$logoPath,CursorTrail.Logo.png" $commonRefs $uiSource $setupSource
+& $csc /nologo /target:winexe /optimize+ /codepage:65001 /win32icon:$setupIconPath /win32manifest:$manifestPath /out:$setupPath "/resource:$payloadZip,CursorTrail.Payload.zip" "/resource:$logoPath,CursorTrail.Logo.png" "/resource:$iconPath,CursorTrail.Icon.ico" $commonRefs $uiSource $setupSource
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to compile CursorTrail setup."
 }

@@ -34,9 +34,10 @@ namespace CursorTrailInstaller
 
     internal sealed class SetupForm : InstallerShellForm
     {
+        [DllImport("shell32.dll")] private static extern void SHChangeNotify(uint change, uint flags, IntPtr item1, IntPtr item2);
         private const string AppName = "CursorTrail";
         private const string DisplayName = "Cursor Trail";
-        private const string Version = "1.2";
+        private const string Version = "2.0.0";
 
         private readonly string defaultInstallDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -57,7 +58,7 @@ namespace CursorTrailInstaller
         {
             Text = "CursorTrail Setup";
             ClientSize = new Size(840, 560);
-            BuildChrome("CursorTrail Setup");
+            BuildChrome("Установка Cursor Trail");
             BuildUi();
         }
 
@@ -65,8 +66,8 @@ namespace CursorTrailInstaller
         {
             var header = new HeaderPanel
             {
-                Location = new Point(1, 43),
-                Size = new Size(ClientSize.Width - 2, 128),
+                Location = new Point(24, 64),
+                Size = new Size(ClientSize.Width - 48, 128),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             Controls.Add(header);
@@ -74,20 +75,19 @@ namespace CursorTrailInstaller
             var logo = new LogoView
             {
                 Image = UiKit.LoadLogoImage(),
-                Location = new Point(48, 28),
-                Size = new Size(72, 72),
-                Glow = false
+                Location = new Point(24, 20),
+                Size = new Size(88, 88)
             };
             header.Controls.Add(logo);
 
-            header.Controls.Add(UiKit.MakeLabel("Cursor Trail", 25F, FontStyle.Bold, UiKit.Text, new Point(144, 34), new Size(360, 40)));
-            header.Controls.Add(UiKit.MakeLabel("Установка версии " + Version + " для Windows", 10.2F, FontStyle.Regular, UiKit.MutedText, new Point(147, 76), new Size(420, 24)));
+            header.Controls.Add(UiKit.MakeLabel("Cursor Trail", 25F, FontStyle.Bold, UiKit.Text, new Point(136, 28), new Size(360, 40)));
+            header.Controls.Add(UiKit.MakeLabel("Установка версии " + Version + " для Windows", 10.2F, FontStyle.Regular, UiKit.MutedText, new Point(138, 76), new Size(420, 24)));
 
             var bodyTitle = UiKit.MakeLabel("Установка", 19F, FontStyle.Bold, UiKit.Text, new Point(46, 212), new Size(420, 34));
             Controls.Add(bodyTitle);
 
             var bodyText = UiKit.MakeLabel(
-                "Выберите папку, а установщик аккуратно распакует файлы, создаст ярлыки и добавит удаление через настройки Windows.",
+                "Выберите папку для приложения. Установщик создаст ярлыки и добавит Cursor Trail в список приложений Windows.",
                 10.2F,
                 FontStyle.Regular,
                 UiKit.MutedText,
@@ -119,7 +119,7 @@ namespace CursorTrailInstaller
             progressBar = new ProgressView
             {
                 Location = new Point(48, 432),
-                Size = new Size(738, 16)
+                Size = new Size(738, 8)
             };
             Controls.Add(progressBar);
 
@@ -230,11 +230,19 @@ namespace CursorTrailInstaller
             Report("Остановка запущенной копии приложения...", 5);
             CloseRunningApplication();
 
+            // Keep the legacy settings and profiles when replacing a Python build.
+            var settingsPath = Path.Combine(installDir, "settings.json");
+            var previousSettings = File.Exists(settingsPath) ? File.ReadAllBytes(settingsPath) : null;
+
             Report("Подготовка папки установки...", 10);
             PrepareInstallDirectory(installDir);
 
             Report("Распаковка файлов приложения...", 15);
             ExtractPayload(installDir);
+            if (previousSettings != null)
+            {
+                File.WriteAllBytes(settingsPath, previousSettings);
+            }
 
             if (!File.Exists(installedExePath))
             {
@@ -246,6 +254,7 @@ namespace CursorTrailInstaller
 
             Report("Регистрация приложения в Windows...", 94);
             RegisterUninstall(installDir, installedExePath);
+            SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
 
             Report("Готово.", 100);
         }

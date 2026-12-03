@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="ocean" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#27c9c9"/><stop offset=".48" stop-color="#1495d0"/><stop offset="1" stop-color="#0852cb"/>
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2=".7" y2="1">
+      <stop stop-color="#ffffff"/><stop offset="1" stop-color="#e8f0f9"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".45"/><stop offset=".48" stop-color="#ffffff" stop-opacity=".08"/><stop offset="1" stop-color="#003b9a" stop-opacity=".24"/>
+    </linearGradient>
+    <path id="tile" d="M268 32H756C913 32 992 111 992 268V756C992 913 913 992 756 992H268C111 992 32 913 32 756V268C32 111 111 32 268 32Z"/>
+    <path id="cursor" d="M748 218C762 212 777 226 773 241L706 531C703 547 687 554 676 542L616 472C565 530 479 563 409 594C301 644 267 705 337 753C404 800 537 799 676 755C688 751 695 762 686 770C583 857 371 871 264 799C136 710 198 581 351 515C435 478 491 453 527 410L463 385C444 376 443 355 462 347Z"/>
+  </defs>
+  <use href="#tile" fill="url(#ocean)"/>
+  <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="6"/>
+  <use href="#cursor" fill="#003e88" opacity=".18" transform="translate(0 7)"/>
+  <use href="#cursor" fill="url(#silver)" stroke="#fff" stroke-opacity=".5" stroke-width="2"/>
+</svg>
