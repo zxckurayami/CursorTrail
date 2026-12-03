@@ -1,0 +1,4 @@
+# Exclude optional developer tools from GitHub language statistics.
+# The Rust application, C# installer and PowerShell build scripts remain counted.
+scripts/export_icons.py linguist-detectable=false
+scripts/benchmark.py linguist-detectable=false
