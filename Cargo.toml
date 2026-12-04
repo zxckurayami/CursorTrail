@@ -1,6 +1,6 @@
 [package]
 name = "cursor-trail"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A native, GPU-composited cursor trail for Windows"
@@ -33,6 +33,9 @@ windows = { version = "=0.61.3", features = [
 
 [build-dependencies]
 winresource = "0.1"
+
+[dev-dependencies]
+winit = { version = "=0.30.13", default-features = false }
 
 [profile.release]
 lto = "thin"

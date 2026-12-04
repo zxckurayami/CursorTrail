@@ -124,7 +124,8 @@ pub fn set_window_icons(raw: isize) {
     }
 }
 
-pub(crate) fn apply_popup_backdrop(raw: isize, dark: bool) -> Result<String> {
+pub(crate) fn apply_popup_backdrop(raw: isize, dark: bool) -> Result<bool> {
+    let enabled = transparency_enabled();
     let result = apply_backdrop(raw, dark);
     unsafe {
         // A full-client popup has no visible title bar. Prevent DWM from drawing
@@ -136,8 +137,74 @@ pub(crate) fn apply_popup_backdrop(raw: isize, dark: bool) -> Result<String> {
             (&no_caption as *const u32).cast(),
             4,
         );
+        if enabled {
+            // System Desktop Acrylic can choose an opaque fallback on inactive
+            // windows. This flyout must never activate (the Shell overflow would
+            // close), so use compositor Accent Acrylic for this HWND instead.
+            // Neither path captures or polls the desktop.
+            let hwnd = HWND(raw as *mut c_void);
+            let none = DWMSBT_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&none as *const DWM_SYSTEMBACKDROP_TYPE).cast(),
+                4,
+            );
+            if apply_popup_acrylic(hwnd, dark).is_ok() {
+                return Ok(true);
+            }
+            // If the compatibility entry point is unavailable, retain the
+            // system material rather than leaving a fully transparent window.
+            let acrylic = DWMSBT_TRANSIENTWINDOW;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&acrylic as *const DWM_SYSTEMBACKDROP_TYPE).cast(),
+                4,
+            );
+        }
     }
-    result
+    result.map(|_| enabled)
+}
+
+unsafe fn apply_popup_acrylic(hwnd: HWND, dark: bool) -> Result<()> {
+    #[repr(C)]
+    struct Accent {
+        state: i32,
+        flags: i32,
+        color: u32,
+        animation: i32,
+    }
+    #[repr(C)]
+    struct Attribute {
+        attribute: i32,
+        data: *mut c_void,
+        size: usize,
+    }
+    type SetComposition = unsafe extern "system" fn(HWND, *mut Attribute) -> BOOL;
+    unsafe {
+        let user32 = GetModuleHandleW(w!("user32.dll"))?;
+        let function = GetProcAddress(user32, s!("SetWindowCompositionAttribute"))
+            .context("Accent Acrylic is unavailable")?;
+        let set: SetComposition = std::mem::transmute(function);
+        let mut accent = Accent {
+            state: 4,
+            flags: 2,
+            // AABBGGRR: enough tint for contrast, with live desktop color
+            // remaining visible through the small translucent client tint.
+            color: if dark { 0x701e1b19 } else { 0x50faf7f5 },
+            animation: 0,
+        };
+        let mut attribute = Attribute {
+            attribute: 19,
+            data: (&mut accent as *mut Accent).cast(),
+            size: std::mem::size_of::<Accent>(),
+        };
+        if !set(hwnd, &mut attribute).as_bool() {
+            bail!("The compositor rejected Accent Acrylic");
+        }
+    }
+    Ok(())
 }
 
 /// Applies real compositor blur to the settings HWND. No screenshots or desktop polling.

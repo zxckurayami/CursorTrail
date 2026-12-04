@@ -2,6 +2,7 @@ use crate::{
     Shared,
     engine::{Color, DrawCommand, Engine, Point},
     settings::Settings,
+    ui_motion::{AnimationPreference, TabTransition},
 };
 use eframe::egui::{
     self, Align, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout,
@@ -13,6 +14,10 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
+
+#[cfg(test)]
+#[path = "ui_tests.rs"]
+mod tests;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -104,6 +109,8 @@ pub struct SettingsApp {
     draft: Settings,
     baseline: String,
     page: Page,
+    tabs: TabTransition<Page>,
+    animations: AnimationPreference,
     hwnd: isize,
     dark: bool,
     visible: bool,
@@ -192,6 +199,8 @@ impl SettingsApp {
             shared,
             path,
             page: Page::Line,
+            tabs: TabTransition::new(Page::Line),
+            animations: AnimationPreference::default(),
             hwnd,
             dark,
             visible: std::env::args().any(|a| a == "--settings"),
@@ -271,6 +280,7 @@ impl SettingsApp {
         self.notice = Some((text, error, Instant::now()));
     }
     fn apply(&mut self) {
+        self.tabs.finish();
         // The legacy Profiles Apply action loads the selected saved tuple.
         if self.page == Page::Profiles {
             let Some(name) = self.selected.clone() else {
@@ -394,6 +404,7 @@ impl SettingsApp {
             });
     }
     fn sidebar(&mut self, ctx: &egui::Context, p: Palette) {
+        let animate = self.animations.enabled();
         egui::SidePanel::left("sidebar")
             .exact_width(188.0)
             .resizable(false)
@@ -409,6 +420,11 @@ impl SettingsApp {
                 ui.add_space(32.0);
                 for page in [Page::Line, Page::Effects, Page::Profiles, Page::Settings] {
                     let selected = self.page == page;
+                    let selection = ctx.animate_bool_with_time(
+                        egui::Id::new(("tab-selection", page.key())),
+                        selected,
+                        if animate { 0.15 } else { 0.0 },
+                    );
                     let label = tr(&self.draft.language, page.key());
                     let (rect, response) = ui
                         .allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
@@ -420,12 +436,12 @@ impl SettingsApp {
                             &label,
                         )
                     });
-                    if selected || response.hovered() || response.has_focus() {
+                    if selection > 0.0 || response.hovered() || response.has_focus() {
                         ui.painter().rect_filled(
                             rect,
                             12.0,
-                            if selected {
-                                p.accent.gamma_multiply(0.14)
+                            if selection > 0.0 {
+                                p.accent.gamma_multiply(0.14 * selection)
                             } else {
                                 p.card
                             },
@@ -439,14 +455,14 @@ impl SettingsApp {
                             StrokeKind::Inside,
                         );
                     }
-                    if selected {
+                    if selection > 0.0 {
                         ui.painter().rect_filled(
                             Rect::from_min_size(
                                 rect.min + Vec2::new(0.0, 12.0),
                                 Vec2::new(3.0, 20.0),
                             ),
                             2.0,
-                            p.accent,
+                            p.accent.gamma_multiply(selection),
                         );
                     }
                     icon(
@@ -464,6 +480,7 @@ impl SettingsApp {
                     );
                     if response.clicked() {
                         self.page = page;
+                        self.tabs.select(page, ctx.input(|i| i.time), animate);
                     }
                     response.on_hover_cursor(egui::CursorIcon::PointingHand);
                     ui.add_space(4.0);
@@ -806,7 +823,8 @@ impl SettingsApp {
                     .desired_width(f32::INFINITY)
                     .char_limit(128),
             );
-            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let enter =
+                ui.is_enabled() && r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if ui
                 .add_enabled(
                     !self.profile_name.trim().is_empty(),
@@ -1002,6 +1020,12 @@ impl eframe::App for SettingsApp {
         self.titlebar(ctx, p);
         self.footer(ctx, p);
         self.sidebar(ctx, p);
+        let tab = self
+            .tabs
+            .frame(ctx.input(|i| i.time), self.animations.enabled());
+        if tab.active {
+            ctx.request_repaint();
+        }
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
@@ -1009,14 +1033,32 @@ impl eframe::App for SettingsApp {
                     .inner_margin(Margin::symmetric(24, 16)),
             )
             .show(ctx, |ui| {
-                ui.heading(tr(&self.draft.language, self.page.key()));
+                ui.scope(|ui| {
+                    ui.set_opacity(tab.opacity);
+                    ui.heading(tr(&self.draft.language, tab.page.key()));
+                });
                 ui.add_space(8.0);
                 self.preview(ui, ctx, p);
+                let viewport = ui.available_rect_before_wrap();
+                // Move paint and hitboxes together, clipping to a stable viewport.
+                // The preview is outside this child, so it advances only once per frame.
+                let mut content = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("tab-content")
+                        .max_rect(viewport.translate(Vec2::new(0.0, tab.offset_y))),
+                );
+                content.set_clip_rect(viewport.intersect(ui.clip_rect()));
+                if !tab.interactive {
+                    content.disable();
+                }
+                // Replace disable()'s page-wide dimming, while preserving the
+                // normal disabled appearance of individual settings controls.
+                content.set_opacity(tab.opacity);
                 egui::ScrollArea::vertical()
-                    .id_salt(self.page.key())
+                    .id_salt(tab.page.key())
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        match self.page {
+                    .show(&mut content, |ui| {
+                        match tab.page {
                             Page::Line => self.line(ui, p),
                             Page::Effects => self.effects(ui, p),
                             Page::Profiles => self.profiles(ui, p),

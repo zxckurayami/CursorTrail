@@ -23,6 +23,7 @@ struct Popup {
     labels: [String; 3],
     checked: bool,
     dark: bool,
+    translucent: bool,
     scale: f32,
     selected: i32,
     pressed: i32,
@@ -70,32 +71,62 @@ fn composite_glyph(background: COLORREF, text: COLORREF, alpha: u8, coverage: u8
     }
 }
 
+fn blend_pixel(base: RGBQUAD, foreground: RGBQUAD, coverage: u8) -> RGBQUAD {
+    let coverage = u32::from(coverage);
+    let channel = |base: u8, foreground: u8| {
+        ((u32::from(base) * (255 - coverage) + u32::from(foreground) * coverage + 127) / 255) as u8
+    };
+    RGBQUAD {
+        rgbRed: channel(base.rgbRed, foreground.rgbRed),
+        rgbGreen: channel(base.rgbGreen, foreground.rgbGreen),
+        rgbBlue: channel(base.rgbBlue, foreground.rgbBlue),
+        rgbReserved: channel(base.rgbReserved, foreground.rgbReserved),
+    }
+}
+
+fn rounded_coverage(x: i32, y: i32, width: i32, height: i32, radius: f32) -> u8 {
+    if x < 0 || y < 0 || x >= width || y >= height {
+        return 0;
+    }
+    let x = x as f32 + 0.5;
+    let y = y as f32 + 0.5;
+    let dx = (radius - x).max(x - (width as f32 - radius)).max(0.0);
+    let dy = (radius - y).max(y - (height as f32 - radius)).max(0.0);
+    ((radius - dx.hypot(dy) + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
 unsafe fn paint(hwnd: HWND, target: HDC, bounds: RECT, row: Option<usize>, focused: bool) {
     unsafe {
         let data = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Popup);
         let selected = row.is_some_and(|i| data.selected == i as i32);
         let focused = focused || selected;
-        let (background, alpha, text) = if data.dark {
+        let (base, base_alpha, highlight, text, accent) = if data.dark {
             (
-                if selected {
-                    rgb(46, 72, 84)
-                } else {
-                    rgb(25, 26, 30)
-                },
-                if selected { 215u8 } else { 155 },
+                rgb(25, 26, 30),
+                64,
+                rgb(46, 72, 84),
                 rgb(241, 242, 244),
+                rgb(133, 207, 238),
             )
         } else {
             (
-                if selected {
-                    rgb(198, 226, 240)
-                } else {
-                    rgb(245, 247, 250)
-                },
-                if selected { 225u8 } else { 160 },
+                rgb(245, 247, 250),
+                58,
+                rgb(198, 226, 240),
                 rgb(28, 33, 40),
+                rgb(20, 105, 151),
             )
         };
+        let base_pixel = composite_glyph(
+            base,
+            text,
+            if data.translucent { base_alpha } else { 255 },
+            0,
+        );
+        let highlight_pixel =
+            composite_glyph(highlight, text, if data.translucent { 205 } else { 255 }, 0);
+        let text_pixel = composite_glyph(text, text, 255, 255);
+        let accent_pixel = composite_glyph(accent, accent, 255, 255);
         let mut dc = HDC::default();
         let buffer = BeginBufferedPaint(target, &bounds, BPBF_TOPDOWNDIB, None, &mut dc);
         if buffer == 0 {
@@ -190,26 +221,35 @@ unsafe fn paint(hwnd: HWND, target: HDC, bounds: RECT, row: Option<usize>, focus
             for y in 0..bounds.bottom - bounds.top {
                 for x in 0..bounds.right - bounds.left {
                     let pixel = &mut *bits.offset((y * stride + x) as isize);
-                    let coverage = pixel.rgbRed.max(pixel.rgbGreen).max(pixel.rgbBlue);
-                    *pixel = composite_glyph(background, text, alpha, coverage);
+                    let glyph = pixel.rgbRed.max(pixel.rgbGreen).max(pixel.rgbBlue);
+                    // Paint each child's corner with the exact parent material,
+                    // then blend a 10-DIP rounded highlight over it. Transparent
+                    // holes would otherwise expose a differently tinted backing.
+                    let coverage = if selected {
+                        rounded_coverage(
+                            x,
+                            y,
+                            bounds.right - bounds.left,
+                            bounds.bottom - bounds.top,
+                            10.0 * data.scale,
+                        )
+                    } else {
+                        0
+                    };
+                    let plate = blend_pixel(base_pixel, highlight_pixel, coverage);
+                    *pixel = blend_pixel(plate, text_pixel, glyph);
+                    if focused {
+                        let indicator = rounded_coverage(
+                            x - px(3, data.scale),
+                            y - px(11, data.scale),
+                            px(3, data.scale),
+                            px(14, data.scale),
+                            1.5 * data.scale,
+                        );
+                        *pixel = blend_pixel(*pixel, accent_pixel, indicator);
+                    }
                 }
             }
-        }
-        if focused {
-            let rect = RECT {
-                left: 0,
-                top: px(10, data.scale),
-                right: px(2, data.scale),
-                bottom: bounds.bottom - px(10, data.scale),
-            };
-            let accent = CreateSolidBrush(if data.dark {
-                rgb(133, 207, 238)
-            } else {
-                rgb(20, 105, 151)
-            });
-            FillRect(dc, &rect, accent);
-            let _ = DeleteObject(accent.into());
-            let _ = BufferedPaintSetAlpha(buffer, Some(&rect), 255);
         }
         let _ = EndBufferedPaint(buffer, true);
     }
@@ -550,6 +590,7 @@ fn show_at(owner: HWND, labels: [String; 3], checked: bool, dark: bool, pos: POI
             labels,
             checked,
             dark,
+            translucent: false,
             scale: 1.0,
             selected: 0,
             pressed: -1,
@@ -589,7 +630,8 @@ fn show_at(owner: HWND, labels: [String; 3], checked: bool, dark: bool, pos: POI
             let _ = GetMonitorInfoW(monitor, &mut info);
             let x = (pos.x - width).clamp(info.rcWork.left, info.rcWork.right - width);
             let y = (pos.y - height).clamp(info.rcWork.top, info.rcWork.bottom - height);
-            let _ = crate::platform::apply_popup_backdrop(hwnd.0 as isize, dark);
+            (*data).translucent =
+                crate::platform::apply_popup_backdrop(hwnd.0 as isize, dark).unwrap_or(false);
             SetWindowPos(
                 hwnd,
                 Some(HWND_TOPMOST),

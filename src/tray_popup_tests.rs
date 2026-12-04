@@ -30,10 +30,12 @@ fn glass_and_opaque_glyph_use_premultiplied_channels() {
 #[test]
 fn every_palette_and_glyph_coverage_stays_premultiplied() {
     for (background, text, alpha) in [
-        (rgb(25, 26, 30), rgb(241, 242, 244), 155),
-        (rgb(46, 72, 84), rgb(241, 242, 244), 215),
-        (rgb(245, 247, 250), rgb(28, 33, 40), 160),
-        (rgb(198, 226, 240), rgb(28, 33, 40), 225),
+        (rgb(25, 26, 30), rgb(241, 242, 244), 64),
+        (rgb(46, 72, 84), rgb(241, 242, 244), 205),
+        (rgb(245, 247, 250), rgb(28, 33, 40), 58),
+        (rgb(198, 226, 240), rgb(28, 33, 40), 205),
+        (rgb(25, 26, 30), rgb(241, 242, 244), 255),
+        (rgb(245, 247, 250), rgb(28, 33, 40), 255),
     ] {
         let mut previous_alpha = alpha;
         for coverage in 0..=255 {
@@ -47,11 +49,69 @@ fn every_palette_and_glyph_coverage_stays_premultiplied() {
     }
 }
 
-thread_local! { static LAST_ACTION: Cell<usize> = const { Cell::new(0) }; }
+#[test]
+fn rounded_selection_scales_without_rectangular_corner_pixels() {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let width = px(240, scale);
+        let height = px(36, scale);
+        let radius = 10.0 * scale;
+        assert_eq!(rounded_coverage(0, 0, width, height, radius), 0);
+        assert_eq!(rounded_coverage(width - 1, 0, width, height, radius), 0);
+        assert_eq!(rounded_coverage(0, height - 1, width, height, radius), 0);
+        assert_eq!(rounded_coverage(width / 2, 0, width, height, radius), 255);
+        assert_eq!(rounded_coverage(0, height / 2, width, height, radius), 255);
+        assert_eq!(rounded_coverage(-1, 0, width, height, radius), 0);
+    }
+}
+
+thread_local! {
+    static LAST_ACTION: Cell<usize> = const { Cell::new(0) };
+    static BACKGROUND_PHASE: Cell<u8> = const { Cell::new(0) };
+}
 
 unsafe extern "system" fn fixture_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == ACTION_MESSAGE {
         LAST_ACTION.with(|action| action.set(wp.0));
+        return LRESULT(0);
+    }
+    if msg == WM_PAINT && BACKGROUND_PHASE.with(Cell::get) != 0 {
+        unsafe {
+            let phase = BACKGROUND_PHASE.with(Cell::get);
+            let mut paint = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut paint);
+            let mut bounds = RECT::default();
+            let _ = GetClientRect(hwnd, &mut bounds);
+            let colors = if phase == 3 {
+                [rgb(0, 0, 0), rgb(255, 255, 255)]
+            } else if phase == 1 {
+                [rgb(240, 45, 60); 2]
+            } else if phase == 2 {
+                [rgb(30, 110, 235); 2]
+            } else if phase == 4 {
+                [rgb(0, 0, 0); 2]
+            } else {
+                [rgb(255, 255, 255); 2]
+            };
+            let brushes = colors.map(|color| CreateSolidBrush(color));
+            for y in (0..bounds.bottom).step_by(4) {
+                for x in (0..bounds.right).step_by(4) {
+                    FillRect(
+                        dc,
+                        &RECT {
+                            left: x,
+                            top: y,
+                            right: (x + 4).min(bounds.right),
+                            bottom: (y + 4).min(bounds.bottom),
+                        },
+                        brushes[((x / 4 + y / 4) % 2) as usize],
+                    );
+                }
+            }
+            for brush in brushes {
+                let _ = DeleteObject(brush.into());
+            }
+            let _ = EndPaint(hwnd, &paint);
+        }
         return LRESULT(0);
     }
     // Model the Shell flyout: losing activation hides the containing panel.
@@ -70,6 +130,30 @@ impl Drop for Fixtures {
         for hwnd in self.0.drain(..) {
             unsafe {
                 let _ = DestroyWindow(hwnd);
+            }
+        }
+    }
+}
+
+unsafe fn activate_fixture(hwnd: HWND) {
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        let _ = SetForegroundWindow(hwnd);
+        if GetForegroundWindow() != hwnd {
+            // CLI-driven tests are not always granted foreground permission.
+            // Attach only for this fixture activation, then immediately detach;
+            // production popup code never attaches queues or takes foreground.
+            let current = windows::Win32::System::Threading::GetCurrentThreadId();
+            let foreground = GetWindowThreadProcessId(GetForegroundWindow(), None);
+            if foreground != 0 && foreground != current {
+                let attached =
+                    windows::Win32::System::Threading::AttachThreadInput(current, foreground, true);
+                if attached.as_bool() {
+                    let _ = SetForegroundWindow(hwnd);
+                    let _ = windows::Win32::System::Threading::AttachThreadInput(
+                        current, foreground, false,
+                    );
+                }
             }
         }
     }
@@ -114,7 +198,7 @@ unsafe fn assert_closed(hwnd: HWND, keyboard: HHOOK, mouse: HHOOK) {
     }
 }
 
-unsafe fn snapshot(hwnd: HWND, dark: bool) {
+unsafe fn capture(hwnd: HWND) -> image::RgbaImage {
     unsafe {
         for _ in 0..10 {
             pump();
@@ -177,7 +261,14 @@ unsafe fn snapshot(hwnd: HWND, dark: bool) {
             pixel.swap(0, 2);
             pixel[3] = 255;
         }
-        let image = image::RgbaImage::from_raw(width, height, pixels).unwrap();
+        image::RgbaImage::from_raw(width, height, pixels).unwrap()
+    }
+}
+
+unsafe fn snapshot(hwnd: HWND, dark: bool) {
+    unsafe {
+        let image = capture(hwnd);
+        let width = image.width();
         std::fs::create_dir_all("build/qa").unwrap();
         image
             .save(format!(
@@ -193,6 +284,95 @@ unsafe fn snapshot(hwnd: HWND, dark: bool) {
                 "caption band remains: top={top:?}, middle={middle:?}"
             );
         }
+    }
+}
+
+unsafe fn assert_live_blur(owner: HWND, popup: HWND, dark: bool) {
+    unsafe {
+        let scale = (*(GetWindowLongPtrW(popup, GWLP_USERDATA) as *const Popup)).scale;
+        let mut images = Vec::new();
+        for phase in [1, 2, 3, 4, 5] {
+            BACKGROUND_PHASE.with(|value| value.set(phase));
+            let _ = InvalidateRect(Some(owner), None, true);
+            let _ = UpdateWindow(owner);
+            let image = capture(popup);
+            image
+                .save(format!(
+                    "build/qa/tray-live-{}-{phase}.png",
+                    if dark { "dark" } else { "light" }
+                ))
+                .unwrap();
+            images.push(image);
+            assert_eq!(GetForegroundWindow(), owner);
+            assert!(IsWindowVisible(owner).as_bool());
+        }
+        let sample = |image: &image::RgbaImage| {
+            let mut sum = [0.0f64; 3];
+            let mut count = 0.0;
+            for y in px(82, scale)..px(89, scale) {
+                for x in px(50, scale)..px(200, scale) {
+                    let pixel = image.get_pixel(x as u32, y as u32);
+                    for channel in 0..3 {
+                        sum[channel] += f64::from(pixel[channel]);
+                    }
+                    count += 1.0;
+                }
+            }
+            sum.map(|channel| channel / count)
+        };
+        let first = sample(&images[0]);
+        let second = sample(&images[1]);
+        let change: f64 = (0..3)
+            .map(|channel| (first[channel] - second[channel]).abs())
+            .sum::<f64>()
+            / 3.0;
+        assert!(
+            change > 4.0,
+            "inactive material is opaque: backdrop change={change}, first={first:?}, second={second:?}"
+        );
+        let checker = &images[2];
+        let mut edge = 0.0f64;
+        let mut count = 0.0;
+        for y in px(82, scale)..px(89, scale) {
+            for x in px(51, scale)..px(200, scale) {
+                let a = checker.get_pixel((x - 1) as u32, y as u32);
+                let b = checker.get_pixel(x as u32, y as u32);
+                edge += f64::from(a[0].abs_diff(b[0]));
+                count += 1.0;
+            }
+        }
+        let flat_black = sample(&images[3]);
+        let flat_white = sample(&images[4]);
+        let flat_contrast = (flat_white[0] - flat_black[0]).abs();
+        // A merely transparent surface retains the same contrast on every
+        // 4-pixel checker transition (~1 edge per 4 pixels). Compare against
+        // measured flat-field contrast, so a very opaque tint cannot pass by
+        // simply making every edge faint.
+        assert!(
+            flat_contrast > 8.0,
+            "the material hides all background contrast: {flat_contrast}"
+        );
+        assert!(
+            edge / count < flat_contrast / 12.0,
+            "background is merely transparent: checker edges={}, flat contrast={flat_contrast}",
+            edge / count
+        );
+        let corner = images[0].get_pixel(0, 0);
+        let top = images[0].get_pixel((px(128, scale)) as u32, 0);
+        let difference: u32 = (0..3)
+            .map(|channel| u32::from(corner[channel].abs_diff(top[channel])))
+            .sum();
+        assert!(
+            difference > 20,
+            "outer corner wasn't clipped: corner={corner:?}, top={top:?}"
+        );
+        eprintln!(
+            "live Acrylic dark={dark}: background delta={change:.2}, checker edges={:.2}, flat contrast={flat_contrast:.2}, corner={corner:?}, top={top:?}",
+            edge / count
+        );
+        BACKGROUND_PHASE.with(|value| value.set(0));
+        let _ = InvalidateRect(Some(owner), None, true);
+        let _ = UpdateWindow(owner);
     }
 }
 
@@ -230,8 +410,7 @@ fn native_popup_keeps_foreground_routes_commands_and_releases_hooks() {
             );
         }
         let owner = fixtures.0[0];
-        let _ = ShowWindow(owner, SW_SHOWNORMAL);
-        let _ = SetForegroundWindow(owner);
+        activate_fixture(owner);
         pump();
         assert_eq!(
             GetForegroundWindow(),
@@ -257,17 +436,6 @@ fn native_popup_keeps_foreground_routes_commands_and_releases_hooks() {
                     IsWindowVisible(owner).as_bool(),
                     "flyout fixture lost activation"
                 );
-                let mut backdrop = 0u32;
-                if windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
-                    hwnd,
-                    windows::Win32::Graphics::Dwm::DWMWA_SYSTEMBACKDROP_TYPE,
-                    (&mut backdrop as *mut u32).cast(),
-                    4,
-                )
-                .is_ok()
-                {
-                    assert_eq!(backdrop, 3, "Desktop Acrylic was disabled");
-                }
                 let mut client = RECT::default();
                 let mut window = RECT::default();
                 GetClientRect(hwnd, &mut client).unwrap();
@@ -285,6 +453,7 @@ fn native_popup_keeps_foreground_routes_commands_and_releases_hooks() {
                 assert!(!keyboard.0.is_null() && !mouse.0.is_null());
                 if iteration == 0 {
                     snapshot(hwnd, dark);
+                    assert_live_blur(owner, hwnd, dark);
                 }
                 for (row, label) in labels.iter().enumerate() {
                     let child = GetDlgItem(Some(hwnd), 100 + row as i32).unwrap();
@@ -377,8 +546,7 @@ fn native_popup_keeps_foreground_routes_commands_and_releases_hooks() {
         let hwnd = POPUP.with(|popup| HWND(popup.get() as *mut _));
         let data = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Popup);
         let (keyboard, mouse) = (data.keyboard_hook, data.mouse_hook);
-        let _ = ShowWindow(fixtures.0[1], SW_SHOWNORMAL);
-        let _ = SetForegroundWindow(fixtures.0[1]);
+        activate_fixture(fixtures.0[1]);
         assert_eq!(
             GetForegroundWindow(),
             fixtures.0[1],

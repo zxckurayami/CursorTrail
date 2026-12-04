@@ -7,6 +7,7 @@ mod renderer;
 mod settings;
 mod tray_popup;
 mod ui;
+mod ui_motion;
 
 use anyhow::{Context, Result};
 use eframe::egui;
@@ -72,7 +73,8 @@ fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|s| s == "--help" || s == "-h") {
         println!(
-            "Cursor Trail 2.0\n  --settings                Open settings\n  --settings-path <path>    Use a specific settings file\n  --smoke-test              Check GPU composition, then exit\n  --quit-after <seconds>    Exit automatically (for diagnostics)"
+            "Cursor Trail {}\n  --settings                Open settings\n  --settings-path <path>    Use a specific settings file\n  --smoke-test              Check GPU composition, then exit\n  --quit-after <seconds>    Exit automatically (for diagnostics)",
+            env!("CARGO_PKG_VERSION")
         );
         return Ok(());
     }

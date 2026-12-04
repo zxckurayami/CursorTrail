@@ -2,7 +2,7 @@
 
 # Cursor Trail
 
-**Current version: 2.0.0**
+**Current version: 2.1.0**
 
 [Русский](README.md)
 
@@ -12,11 +12,11 @@ The renderer uses **Direct2D → DXGI → DirectComposition**. The GPU draws and
 
 The settings window and its graphics context are created when needed and released when closed. The background engine and tray keep running. Local measurements and comparison conditions are documented in [PERFORMANCE.md](PERFORMANCE.md).
 
-## Download 2.0.0
+## Download 2.1.0
 
-- [Windows x64 installer](https://github.com/zxckurayami/CursorTrail/releases/download/v2.0.0/CursorTrail-Installer-2.0.0-x64.exe).
-- [Windows x64 portable archive](https://github.com/zxckurayami/CursorTrail/releases/download/v2.0.0/CursorTrail-2.0.0-x64.zip): extract the entire folder and run `Cursor Trail.exe`.
-- [SHA-256 checksums](https://github.com/zxckurayami/CursorTrail/releases/download/v2.0.0/SHA256SUMS.txt), [all releases](https://github.com/zxckurayami/CursorTrail/releases) and [changelog](CHANGELOG.md).
+- [Windows x64 installer](https://github.com/zxckurayami/CursorTrail/releases/download/v2.1.0/CursorTrail-Installer-2.1.0-x64.exe).
+- [Windows x64 portable archive](https://github.com/zxckurayami/CursorTrail/releases/download/v2.1.0/CursorTrail-2.1.0-x64.zip): extract the entire folder and run `Cursor Trail.exe`.
+- [SHA-256 checksums](https://github.com/zxckurayami/CursorTrail/releases/download/v2.1.0/SHA256SUMS.txt), [all releases](https://github.com/zxckurayami/CursorTrail/releases) and [changelog](CHANGELOG.md).
 
 ## Features
 
@@ -27,6 +27,7 @@ The settings window and its graphics context are created when needed and release
 - Save, load and delete profiles; import settings from version 1.x.
 - System tray, autostart through a Windows shortcut and a single running application instance.
 - Light, dark and system themes; English, Russian, Chinese and Japanese interfaces.
+- Smooth transitions between settings tabs and a rounded tray menu with true background blur.
 - Separate transparent surfaces for monitors, physical coordinates and Per-Monitor DPI v2.
 
 The trail head updates at the rendering rate, while history advances by time with a base step of 60 Hz. Trail length remains consistent at 120/144/240 Hz. Curves are smoothed and taper toward the tail. Sakura uses a cached GPU texture instead of drawing an emoji again every frame.
@@ -37,15 +38,17 @@ Run `Cursor Trail.exe`. The application lives in the system tray: left-click ope
 
 As in version 1.x, applying changes on the Line and Effects tabs updates the selected profile. On the Profiles tab, **Apply** activates the selected saved profile; **Save profile** stores the current style under the entered name.
 
-The installer is built as `dist/CursorTrail-Installer-2.0.0-x64.exe`; the portable build is placed in `dist/native/Cursor Trail/`. Updating through the installer preserves the existing `settings.json` and profiles.
+The installer is built as `dist/CursorTrail-Installer-2.1.0-x64.exe`; the portable build is placed in `dist/native/Cursor Trail/`. Updating through the installer preserves the existing `settings.json` and profiles.
 
 ## True background blur
 
-Settings, the tray menu, installer and uninstaller use system Desktop Acrylic through DWM on Windows 11 build 22621 or newer. A `SetWindowCompositionAttribute` compatibility path is provided for Windows 10. The material blurs content **behind the window**. DWM clips both the material and contents to native rounded window corners, without a rectangular background showing through. The trail overlay remains transparent, lets clicks pass through and stays clear of settings.
+Settings, the installer and uninstaller use system Desktop Acrylic through DWM on Windows 11 build 22621 or newer. A `SetWindowCompositionAttribute` compatibility path is provided for Windows 10. The tray menu uses Accent Acrylic through this API to retain blur while its window stays inactive. The material blurs content **behind the window**. DWM clips both the material and contents to native rounded window corners, without a rectangular background showing through. The trail overlay remains transparent, lets clicks pass through and stays clear of settings.
 
 The tray menu follows the application theme and language and opens without taking focus from the Windows hidden-icons panel. Arrow keys and Tab move the selection, Enter and Space activate the selected action, and Escape or an outside click closes the menu. Menu items use native Windows buttons; the autostart label reports its current state.
 
-Windows may disable Acrylic when transparency effects are off, in power-saving mode or under graphics restrictions. A readable background remains available. Version 2.0 was checked on Windows 11 build 26200; Windows 10 and physical multi-monitor configurations still require testing on the corresponding hardware.
+Windows may disable Acrylic when transparency effects are off, in power-saving mode or under graphics restrictions. A readable background remains available. Version 2.1.0 was checked on Windows 11 build 26200; Windows 10 and physical multi-monitor configurations still require testing on the corresponding hardware.
+
+Tab transitions take about 220 ms and follow the Windows animation setting. Edited values, each tab's scroll position and the preview's motion are preserved when switching tabs.
 
 ## Settings and compatibility
 

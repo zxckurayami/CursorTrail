@@ -37,7 +37,7 @@ namespace CursorTrailInstaller
         [DllImport("shell32.dll")] private static extern void SHChangeNotify(uint change, uint flags, IntPtr item1, IntPtr item2);
         private const string AppName = "CursorTrail";
         private const string DisplayName = "Cursor Trail";
-        private const string Version = "2.0.0";
+        private const string Version = "2.1.0";
 
         private readonly string defaultInstallDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

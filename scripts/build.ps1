@@ -15,7 +15,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'README.en.md') -Destination $output -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'PERFORMANCE.md') -Destination $output -Force
     if ($Installer) {
-        & (Join-Path $projectRoot 'installer/build_installer.ps1') -Version '2.0.0' -AppDirectory $output
+        & (Join-Path $projectRoot 'installer/build_installer.ps1') -Version '2.1.0' -AppDirectory $output
         if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
     }
     Get-Item -LiteralPath (Join-Path $output 'Cursor Trail.exe')
