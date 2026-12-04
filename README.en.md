@@ -48,7 +48,7 @@ The tray menu follows the application theme and language and opens without takin
 
 Windows may disable Acrylic when transparency effects are off, in power-saving mode or under graphics restrictions. A readable background remains available. Version 2.1.0 was checked on Windows 11 build 26200; Windows 10 and physical multi-monitor configurations still require testing on the corresponding hardware.
 
-Tab transitions take about 220 ms and follow the Windows animation setting. Edited values, each tab's scroll position and the preview's motion are preserved when switching tabs.
+Tab transitions take about 450 ms: the destination appears immediately with a gentle ease-out and a small upward movement, inspired by KuroLauncher. They follow the Windows animation setting. Edited values, each tab's scroll position and the preview's motion are preserved when switching tabs.
 
 ## Settings and compatibility
 

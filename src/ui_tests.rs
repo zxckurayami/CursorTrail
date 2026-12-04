@@ -217,13 +217,13 @@ fn each_tab_retains_its_scroll_position_after_real_sidebar_clicks() {
     let effects = text_position(&scrolled, &tr(&app.draft.language, "effects"));
     frame(&ctx, &mut app, 0.61, size, pointer(effects, true));
     frame(&ctx, &mut app, 0.62, size, pointer(effects, false));
-    let effects = frame(&ctx, &mut app, 1.0, size, vec![]);
+    let effects = frame(&ctx, &mut app, 1.2, size, vec![]);
     assert!(app.page == Page::Effects);
     assert!((card_top(&effects) - initial_top).abs() <= 1.0);
     let line = text_position(&effects, &tr(&app.draft.language, "line"));
-    frame(&ctx, &mut app, 1.01, size, pointer(line, true));
-    frame(&ctx, &mut app, 1.02, size, pointer(line, false));
-    let restored = frame(&ctx, &mut app, 1.4, size, vec![]);
+    frame(&ctx, &mut app, 1.21, size, pointer(line, true));
+    frame(&ctx, &mut app, 1.22, size, pointer(line, false));
+    let restored = frame(&ctx, &mut app, 1.8, size, vec![]);
     assert!(app.page == Page::Line);
     assert!((card_top(&restored) - scrolled_top).abs() <= 1.0);
 }
@@ -248,10 +248,10 @@ fn moving_incoming_controls_accept_input_only_after_becoming_visible() {
             })
             .expect("glow toggle thumb")
     };
-    let hidden = frame(&ctx, &mut app, 0.1, size, vec![]);
+    let hidden = frame(&ctx, &mut app, 0.03, size, vec![]);
     let position = thumb(&hidden);
-    frame(&ctx, &mut app, 0.101, size, pointer(position, true));
-    frame(&ctx, &mut app, 0.102, size, pointer(position, false));
+    frame(&ctx, &mut app, 0.031, size, pointer(position, true));
+    frame(&ctx, &mut app, 0.032, size, pointer(position, false));
     assert!(!app.draft.glow_enabled);
     let visible = frame(&ctx, &mut app, 0.2, size, vec![]);
     let position = thumb(&visible);

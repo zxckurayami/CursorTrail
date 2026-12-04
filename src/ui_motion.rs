@@ -13,109 +13,101 @@ pub struct TabFrame<T> {
 #[derive(Clone, Copy)]
 enum Phase {
     Rest,
-    Leaving { at: f64, opacity: f32, offset: f32 },
     Entering { at: f64, opacity: f32, offset: f32 },
 }
 
 pub struct TabTransition<T> {
-    shown: T,
-    target: T,
+    page: T,
     phase: Phase,
 }
 
-const LEAVE: f64 = 0.07;
-const ENTER: f64 = 0.15;
+// KuroLauncher page entry: 450 ms, y=16, cubic-bezier(.22, 1, .36, 1).
+const ENTER: f64 = 0.45;
 
 impl<T: Copy + PartialEq> TabTransition<T> {
     pub fn new(page: T) -> Self {
         Self {
-            shown: page,
-            target: page,
+            page,
             phase: Phase::Rest,
         }
     }
 
     pub fn finish(&mut self) {
-        self.shown = self.target;
         self.phase = Phase::Rest;
     }
 
     pub fn select(&mut self, page: T, now: f64, animate: bool) {
         let current = self.frame(now, animate);
-        if self.target == page {
+        if self.page == page {
             return;
         }
-        self.target = page;
+        self.page = page;
         if !animate {
             self.finish();
-        } else if page == self.shown {
-            // Reversing a switch continues from the current picture without a flash.
+        } else {
+            // Mount the destination immediately, as in KuroLauncher. Rapid
+            // selections retain the current motion instead of flashing to zero.
             self.phase = Phase::Entering {
                 at: now,
-                opacity: current.opacity,
-                offset: current.offset_y,
-            };
-        } else if !matches!(self.phase, Phase::Leaving { .. }) {
-            self.phase = Phase::Leaving {
-                at: now,
-                opacity: current.opacity,
-                offset: current.offset_y,
+                opacity: if current.active { current.opacity } else { 0.0 },
+                offset: if current.active {
+                    current.offset_y
+                } else {
+                    16.0
+                },
             };
         }
-        // During fade-out only update the destination: repeated clicks cannot delay it.
     }
 
     pub fn frame(&mut self, now: f64, animate: bool) -> TabFrame<T> {
         if !animate {
             self.finish();
         }
-        if let Phase::Leaving { at, .. } = self.phase
-            && now >= at + LEAVE
-        {
-            self.shown = self.target;
-            self.phase = Phase::Entering {
-                at: at + LEAVE,
-                opacity: 0.0,
-                offset: 8.0,
-            };
-        }
         if let Phase::Entering { at, .. } = self.phase
             && now >= at + ENTER
         {
             self.phase = Phase::Rest;
         }
-        let (opacity, offset_y, leaving) = match self.phase {
-            Phase::Rest => (1.0, 0.0, false),
-            Phase::Leaving {
-                at,
-                opacity,
-                offset,
-            } => {
-                let t = ease((now - at) / LEAVE);
-                (opacity * (1.0 - t), offset + (-4.0 - offset) * t, true)
-            }
+        let (opacity, offset_y) = match self.phase {
+            Phase::Rest => (1.0, 0.0),
             Phase::Entering {
                 at,
                 opacity,
                 offset,
             } => {
                 let t = ease((now - at) / ENTER);
-                (opacity + (1.0 - opacity) * t, offset * (1.0 - t), false)
+                (opacity + (1.0 - opacity) * t, offset * (1.0 - t))
             }
         };
         TabFrame {
-            page: self.shown,
+            page: self.page,
             opacity,
             offset_y,
             active: !matches!(self.phase, Phase::Rest),
-            interactive: !leaving && opacity >= 0.65,
+            interactive: opacity >= 0.65,
         }
     }
 }
 
 fn ease(t: f64) -> f32 {
-    let t = t.clamp(0.0, 1.0) as f32;
-    t * t * (3.0 - 2.0 * t)
+    let x = t.clamp(0.0, 1.0) as f32;
+    if x == 0.0 || x == 1.0 {
+        return x;
+    }
+    // Invert the Bezier x axis; treating elapsed time as its parameter would
+    // produce a different curve from the reference CSS/Framer transition.
+    let (mut low, mut high) = (0.0_f32, 1.0_f32);
+    for _ in 0..14 {
+        let u = (low + high) * 0.5;
+        let v = 1.0 - u;
+        let curve_x = 3.0 * v * v * u * 0.22 + 3.0 * v * u * u * 0.36 + u * u * u;
+        if curve_x < x {
+            low = u;
+        } else {
+            high = u;
+        }
+    }
+    1.0 - (1.0 - (low + high) * 0.5).powi(3)
 }
 
 /// Follow Windows' accessibility setting, including changes while settings are open.
@@ -180,7 +172,7 @@ mod tests {
         let after = tabs.frame(0.12, true);
         assert_eq!(before.opacity, after.opacity);
         assert_eq!(before.offset_y, after.offset_y);
-        let final_frame = tabs.frame(0.35, true);
+        let final_frame = tabs.frame(0.7, true);
         assert_eq!(final_frame.page, 3);
         assert!(!final_frame.active);
         assert!(final_frame.interactive);
@@ -216,7 +208,7 @@ mod tests {
                 let frame = tabs.frame(i as f64 / hz as f64, true);
                 assert!((0.0..=1.0).contains(&frame.opacity));
                 assert!(frame.offset_y.is_finite());
-                if i as f64 / hz as f64 > LEAVE + ENTER {
+                if i as f64 / hz as f64 > ENTER {
                     assert!(!frame.active);
                     assert_eq!(frame.page, 1);
                 }

@@ -423,7 +423,7 @@ impl SettingsApp {
                     let selection = ctx.animate_bool_with_time(
                         egui::Id::new(("tab-selection", page.key())),
                         selected,
-                        if animate { 0.15 } else { 0.0 },
+                        if animate { 0.24 } else { 0.0 },
                     );
                     let label = tr(&self.draft.language, page.key());
                     let (rect, response) = ui
