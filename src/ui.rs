@@ -49,6 +49,39 @@ struct Palette {
     field: Color32,
 }
 impl Palette {
+    fn blended(t: f32) -> Self {
+        let a = Self::new(false);
+        let b = Self::new(true);
+        let mix = |a: Color32, b: Color32| a.lerp_to_gamma(b, t);
+        // Hide the native material's binary light/dark switch under a smooth
+        // opaque midpoint, then restore the original glass on either side.
+        let cover = 1.0 - (1.0 - 4.0 * t * (1.0 - t)).powi(2);
+        let surface = |a, b| {
+            let color = mix(a, b);
+            if cover <= 0.0 {
+                return color;
+            }
+            let [r, g, b, alpha] = color.to_srgba_unmultiplied();
+            rgba(
+                r,
+                g,
+                b,
+                (alpha as f32 + (255 - alpha) as f32 * cover).round() as u8,
+            )
+        };
+        Self {
+            canvas: surface(a.canvas, b.canvas),
+            sidebar: surface(a.sidebar, b.sidebar),
+            card: mix(a.card, b.card),
+            border: mix(a.border, b.border),
+            text: mix(a.text, b.text),
+            muted: mix(a.muted, b.muted),
+            accent: mix(a.accent, b.accent),
+            preview: mix(a.preview, b.preview),
+            field: mix(a.field, b.field),
+        }
+    }
+
     fn new(dark: bool) -> Self {
         if dark {
             Self {
@@ -113,6 +146,8 @@ pub struct SettingsApp {
     animations: AnimationPreference,
     hwnd: isize,
     dark: bool,
+    theme_blend: f32,
+    backdrop_dark: bool,
     visible: bool,
     logo: Option<egui::TextureHandle>,
     flower: egui::TextureHandle,
@@ -203,6 +238,8 @@ impl SettingsApp {
             animations: AnimationPreference::default(),
             hwnd,
             dark,
+            theme_blend: if dark { 1.0 } else { 0.0 },
+            backdrop_dark: dark,
             visible: std::env::args().any(|a| a == "--settings"),
             logo,
             flower,
@@ -216,24 +253,23 @@ impl SettingsApp {
             notice: None,
             backdrop_pending: 2,
         };
+        let _ = cc.egui_ctx.animate_value_with_time(
+            egui::Id::new("theme-transition"),
+            app.theme_blend,
+            0.0,
+        );
         app.style(&cc.egui_ctx);
         app
     }
     fn style(&self, ctx: &egui::Context) {
-        let p = Palette::new(self.dark);
+        let t = self.theme_blend;
+        let p = Palette::blended(t);
         let mut style = (*ctx.style()).clone();
-        style.visuals = if self.dark {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        };
+        style.visuals = blended_visuals(t);
         style.visuals.override_text_color = Some(p.text);
         style.visuals.panel_fill = Color32::TRANSPARENT;
-        style.visuals.window_fill = if self.dark {
-            Color32::from_rgb(30, 32, 37)
-        } else {
-            Color32::from_rgb(247, 248, 250)
-        };
+        style.visuals.window_fill =
+            Color32::from_rgb(247, 248, 250).lerp_to_gamma(Color32::from_rgb(30, 32, 37), t);
         style.visuals.window_stroke = Stroke::new(1.0, p.border);
         style.visuals.selection.bg_fill = p.accent.gamma_multiply(0.25);
         style.visuals.selection.stroke = Stroke::new(1.0, p.accent);
@@ -542,11 +578,10 @@ impl SettingsApp {
                         .add(
                             egui::Button::new(
                                 RichText::new(tr(&self.draft.language, "apply")).color(
-                                    if self.dark {
-                                        Color32::from_rgb(20, 29, 43)
-                                    } else {
-                                        Color32::WHITE
-                                    },
+                                    Color32::WHITE.lerp_to_gamma(
+                                        Color32::from_rgb(20, 29, 43),
+                                        self.theme_blend,
+                                    ),
                                 ),
                             )
                             .fill(p.accent)
@@ -997,10 +1032,29 @@ impl eframe::App for SettingsApp {
         if self.dark != dark {
             self.dark = dark;
             self.draft.dark_theme_enabled = dark;
-            self.style(ctx);
-            let _ = crate::platform::apply_backdrop(self.hwnd, dark);
         }
-        let p = Palette::new(self.dark);
+        let target = if dark { 1.0 } else { 0.0 };
+        let raw = ctx
+            .animate_value_with_time(
+                egui::Id::new("theme-transition"),
+                target,
+                if self.animations.enabled() { 0.35 } else { 0.0 },
+            )
+            .clamp(0.0, 1.0);
+        let blend = raw * raw * (3.0 - 2.0 * raw);
+        if self.theme_blend != blend {
+            self.theme_blend = blend;
+            self.style(ctx);
+        }
+        let backdrop_dark = blend >= 0.5;
+        if self.backdrop_dark != backdrop_dark {
+            self.backdrop_dark = backdrop_dark;
+            if self.hwnd != 0 {
+                let _ = crate::platform::apply_backdrop(self.hwnd, backdrop_dark);
+            }
+            self.backdrop_pending = 0;
+        }
+        let p = Palette::blended(blend);
         let pixels = logo_size(ctx.pixels_per_point());
         if pixels != self.logo_pixels {
             self.logo_pixels = pixels;
@@ -1071,7 +1125,7 @@ impl eframe::App for SettingsApp {
         if self.backdrop_pending > 0 {
             self.backdrop_pending -= 1;
             if self.backdrop_pending == 0 {
-                let _ = crate::platform::apply_backdrop(self.hwnd, self.dark);
+                let _ = crate::platform::apply_backdrop(self.hwnd, self.backdrop_dark);
             }
             ctx.request_repaint();
         }
@@ -1099,6 +1153,57 @@ impl eframe::App for SettingsApp {
 }
 fn serialize(s: &Settings) -> String {
     serde_json::to_string(s).unwrap_or_default()
+}
+
+fn blended_visuals(t: f32) -> egui::Visuals {
+    let light = egui::Visuals::light();
+    let dark = egui::Visuals::dark();
+    let mut visuals = if t < 0.5 { light.clone() } else { dark.clone() };
+    let mix = |a: Color32, b: Color32| a.lerp_to_gamma(b, t);
+    visuals.hyperlink_color = mix(light.hyperlink_color, dark.hyperlink_color);
+    visuals.faint_bg_color = mix(light.faint_bg_color, dark.faint_bg_color);
+    visuals.code_bg_color = mix(light.code_bg_color, dark.code_bg_color);
+    visuals.warn_fg_color = mix(light.warn_fg_color, dark.warn_fg_color);
+    visuals.error_fg_color = mix(light.error_fg_color, dark.error_fg_color);
+    visuals.window_shadow.color = mix(light.window_shadow.color, dark.window_shadow.color);
+    visuals.popup_shadow.color = mix(light.popup_shadow.color, dark.popup_shadow.color);
+    visuals.text_cursor.stroke.color = mix(
+        light.text_cursor.stroke.color,
+        dark.text_cursor.stroke.color,
+    );
+    for (out, a, b) in [
+        (
+            &mut visuals.widgets.noninteractive,
+            light.widgets.noninteractive,
+            dark.widgets.noninteractive,
+        ),
+        (
+            &mut visuals.widgets.inactive,
+            light.widgets.inactive,
+            dark.widgets.inactive,
+        ),
+        (
+            &mut visuals.widgets.hovered,
+            light.widgets.hovered,
+            dark.widgets.hovered,
+        ),
+        (
+            &mut visuals.widgets.active,
+            light.widgets.active,
+            dark.widgets.active,
+        ),
+        (
+            &mut visuals.widgets.open,
+            light.widgets.open,
+            dark.widgets.open,
+        ),
+    ] {
+        out.bg_fill = mix(a.bg_fill, b.bg_fill);
+        out.weak_bg_fill = mix(a.weak_bg_fill, b.weak_bg_fill);
+        out.bg_stroke.color = mix(a.bg_stroke.color, b.bg_stroke.color);
+        out.fg_stroke.color = mix(a.fg_stroke.color, b.fg_stroke.color);
+    }
+    visuals
 }
 fn resolved_dark(s: &Settings) -> bool {
     match s.theme_mode.as_str() {

@@ -50,6 +50,8 @@ Windows may disable Acrylic when transparency effects are off, in power-saving m
 
 Tab transitions take about 450 ms: the destination appears immediately with a gentle ease-out and a small upward movement, inspired by KuroLauncher. They follow the Windows animation setting. Edited values, each tab's scroll position and the preview's motion are preserved when switching tabs.
 
+Switching between light and dark themes smoothly transitions colors over 350 ms, including in system mode. Disabling Windows animations also disables theme transitions.
+
 ## Settings and compatibility
 
 Working settings are stored in `%LOCALAPPDATA%/CursorTrail/settings.json`, so saving does not require administrator privileges. On first launch, the application imports `settings.json` from beside the EXE, then from the working directory; the original file is left intact. Existing user settings are not replaced by another import.
