@@ -8,6 +8,7 @@ mod settings;
 mod tray_popup;
 mod ui;
 mod ui_motion;
+mod updater;
 
 use anyhow::{Context, Result};
 use eframe::egui;
@@ -34,6 +35,13 @@ pub struct Shared {
     pub renderer_status: String,
     pub ui_context: Option<egui::Context>,
     pub ui_hwnd: isize,
+    updates: ui::UpdatePanel,
+}
+
+impl Shared {
+    fn poll_updates(&mut self) {
+        self.quit |= self.updates.poll();
+    }
 }
 
 fn settings_location(explicit: Option<PathBuf>) -> PathBuf {
@@ -129,6 +137,7 @@ fn run() -> Result<()> {
         renderer_status: String::new(),
         ui_context: None,
         ui_hwnd: 0,
+        updates: Default::default(),
     }));
     let render_state = shared.clone();
     let render_thread = std::thread::Builder::new()
@@ -165,7 +174,8 @@ fn run() -> Result<()> {
     let mut outcome = Ok(());
     loop {
         let (quit, open) = {
-            let state = shared.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
+            state.poll_updates();
             (state.quit, state.open_settings)
         };
         if quit {

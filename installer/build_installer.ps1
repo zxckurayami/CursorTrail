@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "2.1.0",
+    [string]$Version = "2.1.1",
     [string]$AppDirectory = ""
 )
 
@@ -24,6 +24,7 @@ $logoPath = Join-Path $assetDir "CursorTrailLogo.png"
 $sourceLogo = Join-Path $repoRoot "assets/cursortrail-logo-ios-256.png"
 $uiSource = Join-Path $PSScriptRoot "InstallerUi.cs"
 $setupSource = Join-Path $PSScriptRoot "CursorTrailSetup.cs"
+$updateSource = Join-Path $PSScriptRoot "UpdateInstall.cs"
 $uninstallSource = Join-Path $PSScriptRoot "CursorTrailUninstall.cs"
 
 if (-not (Test-Path -LiteralPath (Join-Path $appDir "Cursor Trail.exe"))) {
@@ -40,12 +41,17 @@ New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 
 $resolvedRoot = [System.IO.Path]::GetFullPath($repoRoot)
 $resolvedWork = [System.IO.Path]::GetFullPath($workDir)
-if (-not $resolvedWork.StartsWith($resolvedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+if (-not $resolvedWork.StartsWith($resolvedRoot.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Installer work path is outside repository."
 }
 
 if (Test-Path -LiteralPath $workDir) {
-    Remove-Item -LiteralPath $workDir -Recurse -Force
+    $existingWork = Get-Item -LiteralPath $workDir -Force
+    if (($existingWork.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-ChildItem -LiteralPath $resolvedWork -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1)) {
+        throw "Installer work directory contains a reparse point."
+    }
+    Remove-Item -LiteralPath $resolvedWork -Recurse -Force
 }
 
 New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
@@ -85,7 +91,7 @@ if (Test-Path -LiteralPath $legacySetupPath) {
     Remove-Item -LiteralPath $legacySetupPath -Force
 }
 
-& $csc /nologo /target:winexe /optimize+ /codepage:65001 /win32icon:$setupIconPath /win32manifest:$manifestPath /out:$setupPath "/resource:$payloadZip,CursorTrail.Payload.zip" "/resource:$logoPath,CursorTrail.Logo.png" "/resource:$iconPath,CursorTrail.Icon.ico" $commonRefs $uiSource $setupSource
+& $csc /nologo /target:winexe /optimize+ /codepage:65001 /win32icon:$setupIconPath /win32manifest:$manifestPath /out:$setupPath "/resource:$payloadZip,CursorTrail.Payload.zip" "/resource:$logoPath,CursorTrail.Logo.png" "/resource:$iconPath,CursorTrail.Icon.ico" $commonRefs $uiSource $setupSource $updateSource
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to compile CursorTrail setup."
 }

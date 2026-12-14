@@ -1,6 +1,6 @@
 [package]
 name = "cursor-trail"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2024"
 rust-version = "1.88"
 description = "A native, GPU-composited cursor trail for Windows"
@@ -16,10 +16,12 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
 raw-window-handle = "0.6"
+semver = "1.0"
 windows-numerics = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 windows = { version = "=0.61.3", features = [
   "Win32_Foundation", "Win32_Security",
+  "Win32_Networking_WinHttp", "Win32_Security_Cryptography",
   "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common",
   "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
   "Win32_Graphics_DirectComposition", "Win32_Graphics_Dwm",

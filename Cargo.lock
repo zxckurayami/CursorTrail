@@ -630,12 +630,13 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "cursor-trail"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "eframe",
  "image",
  "raw-window-handle",
+ "semver",
  "serde",
  "serde_json",
  "windows",

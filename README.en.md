@@ -2,7 +2,7 @@
 
 # Cursor Trail
 
-**Current version: 2.1.0**
+**Current version: 2.1.1**
 
 [Русский](README.md)
 
@@ -12,11 +12,11 @@ The renderer uses **Direct2D → DXGI → DirectComposition**. The GPU draws and
 
 The settings window and its graphics context are created when needed and released when closed. The background engine and tray keep running. Local measurements and comparison conditions are documented in [PERFORMANCE.md](PERFORMANCE.md).
 
-## Download 2.1.0
+## Download 2.1.1
 
-- [Windows x64 installer](https://github.com/zxckurayami/CursorTrail/releases/download/v2.1.0/CursorTrail-Installer-2.1.0-x64.exe).
-- [Windows x64 portable archive](https://github.com/zxckurayami/CursorTrail/releases/download/v2.1.0/CursorTrail-2.1.0-x64.zip): extract the entire folder and run `Cursor Trail.exe`.
-- [SHA-256 checksums](https://github.com/zxckurayami/CursorTrail/releases/download/v2.1.0/SHA256SUMS.txt), [all releases](https://github.com/zxckurayami/CursorTrail/releases) and [changelog](CHANGELOG.md).
+- [Windows x64 installer](https://github.com/zxckurayami/CursorTrail/releases/download/v2.1.1/CursorTrail-Installer-2.1.1-x64.exe).
+- [Windows x64 portable archive](https://github.com/zxckurayami/CursorTrail/releases/download/v2.1.1/CursorTrail-2.1.1-x64.zip): extract the entire folder and run `Cursor Trail.exe`.
+- [SHA-256 checksums](https://github.com/zxckurayami/CursorTrail/releases/download/v2.1.1/SHA256SUMS.txt), [all releases](https://github.com/zxckurayami/CursorTrail/releases) and [changelog](CHANGELOG.md).
 
 ## Features
 
@@ -38,7 +38,11 @@ Run `Cursor Trail.exe`. The application lives in the system tray: left-click ope
 
 As in version 1.x, applying changes on the Line and Effects tabs updates the selected profile. On the Profiles tab, **Apply** activates the selected saved profile; **Save profile** stores the current style under the entered name.
 
-The installer is built as `dist/CursorTrail-Installer-2.1.0-x64.exe`; the portable build is placed in `dist/native/Cursor Trail/`. Updating through the installer preserves the existing `settings.json` and profiles.
+The installer is built as `dist/CursorTrail-Installer-2.1.1-x64.exe`; the portable build is placed in `dist/native/Cursor Trail/`. Updating through the installer preserves the existing `settings.json` and profiles.
+
+## Updates
+
+Open Settings → Updates and select Check for updates. Download the available version, then select Restart and update. Cursor Trail verifies the installer against the SHA-256 digest from GitHub and updates the current application folder. Settings and profiles are preserved in both installed and portable builds.
 
 ## True background blur
 
@@ -46,11 +50,11 @@ Settings, the installer and uninstaller use system Desktop Acrylic through DWM o
 
 The tray menu follows the application theme and language and opens without taking focus from the Windows hidden-icons panel. Arrow keys and Tab move the selection, Enter and Space activate the selected action, and Escape or an outside click closes the menu. Menu items use native Windows buttons; the autostart label reports its current state.
 
-Windows may disable Acrylic when transparency effects are off, in power-saving mode or under graphics restrictions. A readable background remains available. Version 2.1.0 was checked on Windows 11 build 26200; Windows 10 and physical multi-monitor configurations still require testing on the corresponding hardware.
+Windows may disable Acrylic when transparency effects are off, in power-saving mode or under graphics restrictions. A readable background remains available. The app was checked on Windows 11 build 26200; Windows 10 and physical multi-monitor configurations still require testing on the corresponding hardware.
 
-Tab transitions take about 450 ms: the destination appears immediately with a gentle ease-out and a small upward movement, inspired by KuroLauncher. They follow the Windows animation setting. Edited values, each tab's scroll position and the preview's motion are preserved when switching tabs.
+Tab transitions take about 480 ms: the destination appears immediately with a gentle ease-out and a small upward movement, inspired by KuroLauncher. They follow the Windows animation setting. Edited values, each tab's scroll position and the preview's motion are preserved when switching tabs.
 
-Switching between light and dark themes smoothly transitions colors over 350 ms, including in system mode. Disabling Windows animations also disables theme transitions.
+Switching between light and dark themes smoothly transitions colors over 640 ms, including in system mode. Disabling Windows animations also disables theme transitions.
 
 ## Settings and compatibility
 

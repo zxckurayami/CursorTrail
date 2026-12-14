@@ -15,19 +15,25 @@ namespace CursorTrailInstaller
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static int Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length > 0 && args[0] == "--update-current")
+            {
+                return UpdateInstall.Run(args, SetupForm.Version);
+            }
             try
             {
                 Application.Run(new SetupForm());
+                return 0;
             }
             catch (Exception ex)
             {
                 var logPath = Path.Combine(Path.GetTempPath(), "CursorTrailSetup.log");
                 File.WriteAllText(logPath, ex.ToString());
                 MessageBox.Show("Не удалось открыть установщик.\r\n\r\nЛог: " + logPath, "CursorTrail Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 1;
             }
         }
     }
@@ -37,7 +43,7 @@ namespace CursorTrailInstaller
         [DllImport("shell32.dll")] private static extern void SHChangeNotify(uint change, uint flags, IntPtr item1, IntPtr item2);
         private const string AppName = "CursorTrail";
         private const string DisplayName = "Cursor Trail";
-        private const string Version = "2.1.0";
+        internal const string Version = "2.1.1";
 
         private readonly string defaultInstallDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

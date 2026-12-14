@@ -18,6 +18,9 @@ use std::{
 #[cfg(test)]
 #[path = "ui_tests.rs"]
 mod tests;
+#[path = "update_ui.rs"]
+mod update_ui;
+pub(crate) use update_ui::UpdatePanel;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -147,6 +150,7 @@ pub struct SettingsApp {
     hwnd: isize,
     dark: bool,
     theme_blend: f32,
+    theme_transition: Option<(f64, f32)>,
     backdrop_dark: bool,
     visible: bool,
     logo: Option<egui::TextureHandle>,
@@ -239,6 +243,7 @@ impl SettingsApp {
             hwnd,
             dark,
             theme_blend: if dark { 1.0 } else { 0.0 },
+            theme_transition: None,
             backdrop_dark: dark,
             visible: std::env::args().any(|a| a == "--settings"),
             logo,
@@ -253,11 +258,6 @@ impl SettingsApp {
             notice: None,
             backdrop_pending: 2,
         };
-        let _ = cc.egui_ctx.animate_value_with_time(
-            egui::Id::new("theme-transition"),
-            app.theme_blend,
-            0.0,
-        );
         app.style(&cc.egui_ctx);
         app
     }
@@ -456,10 +456,11 @@ impl SettingsApp {
                 ui.add_space(32.0);
                 for page in [Page::Line, Page::Effects, Page::Profiles, Page::Settings] {
                     let selected = self.page == page;
-                    let selection = ctx.animate_bool_with_time(
+                    let selection = ctx.animate_bool_with_time_and_easing(
                         egui::Id::new(("tab-selection", page.key())),
                         selected,
-                        if animate { 0.24 } else { 0.0 },
+                        if animate { 0.2 } else { 0.0 },
+                        |t| crate::ui_motion::ease(t as f64),
                     );
                     let label = tr(&self.draft.language, page.key());
                     let (rect, response) = ui
@@ -929,6 +930,13 @@ impl SettingsApp {
             });
         });
         ui.add_space(8.0);
+        let dirty = serialize(&self.draft) != self.baseline;
+        self.shared
+            .lock()
+            .unwrap()
+            .updates
+            .show(ui, p, &lang, dirty);
+        ui.add_space(8.0);
         card(ui, p, |ui| {
             let before = self.autostart;
             if toggle(ui, &mut self.autostart, &tr(&lang, "autostart"), p).changed()
@@ -938,19 +946,6 @@ impl SettingsApp {
                 self.notice(e.to_string(), true);
             }
             ui.label(RichText::new(tr(&lang, "tray_hint")).small().color(p.muted));
-        });
-        ui.add_space(8.0);
-        card(ui, p, |ui| {
-            ui.label(RichText::new("Cursor Trail").strong());
-            ui.label(
-                RichText::new(format!(
-                    "{} {}",
-                    tr(&lang, "version"),
-                    env!("CARGO_PKG_VERSION")
-                ))
-                .small()
-                .color(p.muted),
-            );
         });
     }
     fn confirm_delete(&mut self, ctx: &egui::Context) {
@@ -993,6 +988,7 @@ impl eframe::App for SettingsApp {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let (quit, open, error) = {
             let mut s = self.shared.lock().unwrap();
+            s.poll_updates();
             let o = s.open_settings;
             s.open_settings = false;
             (s.quit, o, s.error.take())
@@ -1029,19 +1025,25 @@ impl eframe::App for SettingsApp {
             .into();
         }
         let dark = resolved_dark(&self.draft);
+        let now = ctx.input(|input| input.time);
+        let animate = self.animations.enabled();
         if self.dark != dark {
             self.dark = dark;
             self.draft.dark_theme_enabled = dark;
+            self.theme_transition = Some((now, self.theme_blend));
         }
         let target = if dark { 1.0 } else { 0.0 };
-        let raw = ctx
-            .animate_value_with_time(
-                egui::Id::new("theme-transition"),
-                target,
-                if self.animations.enabled() { 0.35 } else { 0.0 },
-            )
-            .clamp(0.0, 1.0);
-        let blend = raw * raw * (3.0 - 2.0 * raw);
+        let blend = match self.theme_transition {
+            Some((started, from)) if animate && now < started + 0.64 => {
+                ctx.request_repaint();
+                let eased = crate::ui_motion::ease((now - started) / 0.64);
+                from + (target - from) * eased
+            }
+            _ => {
+                self.theme_transition = None;
+                target
+            }
+        };
         if self.theme_blend != blend {
             self.theme_blend = blend;
             self.style(ctx);
@@ -1074,9 +1076,7 @@ impl eframe::App for SettingsApp {
         self.titlebar(ctx, p);
         self.footer(ctx, p);
         self.sidebar(ctx, p);
-        let tab = self
-            .tabs
-            .frame(ctx.input(|i| i.time), self.animations.enabled());
+        let tab = self.tabs.frame(now, animate);
         if tab.active {
             ctx.request_repaint();
         }
@@ -1122,6 +1122,11 @@ impl eframe::App for SettingsApp {
                     });
             });
         self.confirm_delete(ctx);
+        if self.shared.lock().unwrap().updates.is_launching() {
+            egui::Modal::new(egui::Id::new("restart-for-update")).show(ctx, |ui| {
+                ui.heading(tr(&self.draft.language, "update_restarting"));
+            });
+        }
         if self.backdrop_pending > 0 {
             self.backdrop_pending -= 1;
             if self.backdrop_pending == 0 {
@@ -1152,7 +1157,13 @@ impl eframe::App for SettingsApp {
     }
 }
 fn serialize(s: &Settings) -> String {
-    serde_json::to_string(s).unwrap_or_default()
+    let mut snapshot = serde_json::to_value(s).unwrap_or_default();
+    if s.theme_mode == "system"
+        && let Some(fields) = snapshot.as_object_mut()
+    {
+        fields.remove("dark_theme_enabled");
+    }
+    snapshot.to_string()
 }
 
 fn blended_visuals(t: f32) -> egui::Visuals {

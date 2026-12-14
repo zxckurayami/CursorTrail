@@ -19,6 +19,7 @@ fn shared(settings: Settings) -> Arc<Mutex<Shared>> {
         renderer_status: "Test renderer".into(),
         ui_context: None,
         ui_hwnd: 0,
+        updates: Default::default(),
     }))
 }
 
@@ -284,9 +285,9 @@ fn disabled_effect_fields_remain_visually_dimmed_after_a_transition() {
             .max()
             .expect("glow text mesh") as f32
     };
-    let disabled = frame(&ctx, &mut app, 0.3, size, vec![]);
+    let disabled = frame(&ctx, &mut app, 0.5, size, vec![]);
     app.draft.glow_enabled = true;
-    let enabled = frame(&ctx, &mut app, 0.4, size, vec![]);
+    let enabled = frame(&ctx, &mut app, 0.6, size, vec![]);
     assert!(opacity(&disabled) < opacity(&enabled) * 0.75);
 }
 
@@ -336,7 +337,7 @@ const CAPTURES: &[CaptureCase] = &[
         size: [1040.0, 760.0],
         from: Page::Line,
         to: Page::Effects,
-        sample: 0.3,
+        sample: 0.5,
     },
     CaptureCase {
         name: "settings-light-preferences",
@@ -355,6 +356,24 @@ const CAPTURES: &[CaptureCase] = &[
         from: Page::Settings,
         to: Page::Settings,
         sample: 0.3,
+    },
+    CaptureCase {
+        name: "settings-updates-chinese",
+        language: "zh",
+        dark: true,
+        size: [1040.0, 760.0],
+        from: Page::Settings,
+        to: Page::Settings,
+        sample: 0.5,
+    },
+    CaptureCase {
+        name: "settings-updates-japanese",
+        language: "ja",
+        dark: false,
+        size: [1040.0, 760.0],
+        from: Page::Settings,
+        to: Page::Settings,
+        sample: 0.5,
     },
     CaptureCase {
         name: "settings-ja-minimum",
@@ -441,7 +460,7 @@ impl eframe::App for NativeCapture {
         if (ctx.content_rect().size() - Vec2::from(case.size)).length() <= 1.0 {
             self.settled += 1;
         }
-        if self.settled >= 5 && !self.requested {
+        if self.settled >= 5 && !self.requested && self.app.theme_transition.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
                 case.name.to_owned(),
             )));

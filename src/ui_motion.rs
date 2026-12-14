@@ -21,8 +21,8 @@ pub struct TabTransition<T> {
     phase: Phase,
 }
 
-// KuroLauncher page entry: 450 ms, y=16, cubic-bezier(.22, 1, .36, 1).
-const ENTER: f64 = 0.45;
+// KuroLauncher's native fallback: 480 ms, y=6, opacity 0.92, CSS ease.
+const ENTER: f64 = 0.48;
 
 impl<T: Copy + PartialEq> TabTransition<T> {
     pub fn new(page: T) -> Self {
@@ -49,11 +49,15 @@ impl<T: Copy + PartialEq> TabTransition<T> {
             // selections retain the current motion instead of flashing to zero.
             self.phase = Phase::Entering {
                 at: now,
-                opacity: if current.active { current.opacity } else { 0.0 },
+                opacity: if current.active {
+                    current.opacity
+                } else {
+                    0.92
+                },
                 offset: if current.active {
                     current.offset_y
                 } else {
-                    16.0
+                    6.0
                 },
             };
         }
@@ -68,15 +72,20 @@ impl<T: Copy + PartialEq> TabTransition<T> {
         {
             self.phase = Phase::Rest;
         }
-        let (opacity, offset_y) = match self.phase {
-            Phase::Rest => (1.0, 0.0),
+        let (opacity, offset_y, interactive) = match self.phase {
+            Phase::Rest => (1.0, 0.0, true),
             Phase::Entering {
                 at,
                 opacity,
                 offset,
             } => {
                 let t = ease((now - at) / ENTER);
-                (opacity + (1.0 - opacity) * t, offset * (1.0 - t))
+                // Let hit-testing catch up to the new page before accepting a click.
+                (
+                    opacity + (1.0 - opacity) * t,
+                    offset * (1.0 - t),
+                    now - at >= 0.05,
+                )
             }
         };
         TabFrame {
@@ -84,12 +93,12 @@ impl<T: Copy + PartialEq> TabTransition<T> {
             opacity,
             offset_y,
             active: !matches!(self.phase, Phase::Rest),
-            interactive: opacity >= 0.65,
+            interactive,
         }
     }
 }
 
-fn ease(t: f64) -> f32 {
+pub fn ease(t: f64) -> f32 {
     let x = t.clamp(0.0, 1.0) as f32;
     if x == 0.0 || x == 1.0 {
         return x;
@@ -100,14 +109,16 @@ fn ease(t: f64) -> f32 {
     for _ in 0..14 {
         let u = (low + high) * 0.5;
         let v = 1.0 - u;
-        let curve_x = 3.0 * v * v * u * 0.22 + 3.0 * v * u * u * 0.36 + u * u * u;
+        let curve_x = 3.0 * v * v * u * 0.25 + 3.0 * v * u * u * 0.25 + u * u * u;
         if curve_x < x {
             low = u;
         } else {
             high = u;
         }
     }
-    1.0 - (1.0 - (low + high) * 0.5).powi(3)
+    let u = (low + high) * 0.5;
+    let v = 1.0 - u;
+    3.0 * v * v * u * 0.1 + 3.0 * v * u * u + u * u * u
 }
 
 /// Follow Windows' accessibility setting, including changes while settings are open.
